@@ -1,3 +1,4 @@
+#include "deauth_lock.h"
 // Borrowed from https://github.com/justcallmekoko/ESP32Marauder/
 // Learned from https://github.com/risinek/esp32-wifi-penetration-tool/
 // Arduino IDE needs to be tweeked to work, follow the instructions:
@@ -261,9 +262,10 @@ void wifi_atk_menu() {
         {"Beacon SPAM",     [=]() { beaconAttack(); }      },
         {"Deauth Flood",    [=]() { deauthFloodAttack(); } },
         {"Enhanced Deauth", [=]() { enhancedDeauthMenu(); }},
+        {"Client Lockout",  [=]() { deauthLockMenu(); }    },
     };
     addOptionToMainMenu();
-    if (loopOptions(options) < 0) return; // Esc leaves without touching WiFi
+    loopOptions(options);
     if (!returnToMenu) {
         if (!wifi_atk_setWifi()) return;
     }
@@ -658,7 +660,7 @@ AGAIN:
     };
     addOptionToMainMenu();
 
-    if (loopOptions(options) < 0) return; // Esc exits instead of reopening the menu
+    loopOptions(options);
     if (!returnToMenu) goto AGAIN;
 }
 
@@ -860,9 +862,7 @@ void beaconAttack() {
 #endif
     };
     addOptionToMainMenu();
-    // Esc must cancel here: BeaconMode is only assigned by the options above,
-    // so falling through would start the beacon with an uninitialised mode.
-    if (loopOptions(options) < 0) return;
+    loopOptions(options);
 
     wifiConnected = true;
     String beaconFile = "";
@@ -905,18 +905,8 @@ void beaconAttack() {
                 loopOptions(options);
                 if (fs != nullptr) beaconFile = loopSD(*fs, true, "TXT");
                 else return;
-                if (beaconFile.isEmpty()) {
-                    wifi_atk_unsetWifi();
-                    return;
-                }
                 file = fs->open(beaconFile, FILE_READ);
-                if (!file) {
-                    displayError("Failed to open file", true);
-                    wifi_atk_unsetWifi();
-                    return;
-                }
                 beaconFile = file.readString();
-                file.close();
                 beaconFile.replace("\r\n", "\n");
                 tft.drawPixel(0, 0, 0);
                 drawMainBorderWithTitle("WiFi: Beacon SPAM");
