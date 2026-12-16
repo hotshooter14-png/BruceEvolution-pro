@@ -1,10 +1,7 @@
 name: Build BruceEvolution
 
-# BruceEvolution ships two M5StickS3 targets, not the whole Bruce board matrix.
-# This workflow only validates that both profiles build from source. Release
-# binaries are uploaded manually from a locally verified build: the ESP-IDF
-# image is not byte-reproducible across runners, so automatic uploads would
-# replace the tested assets (and their documented SHA-256) with different bytes.
+# Build both M5StickS3 profiles and publish their merged firmware binaries.
+# Keep the source tree untouched by this workflow-only change.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -64,7 +61,6 @@ jobs:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-platformio-v1
 
-      # mquickjs (full profile only) generates its headers with a 32-bit host compiler.
       - name: Install host build deps
         if: matrix.env == 'm5stack-sticks3-evolution'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-multilib libc6-dev-i386
@@ -87,8 +83,25 @@ jobs:
         run: pip install platformio requests esptool intelhex
 
       - name: Build merged firmware
-        run: platformio run -e ${{ matrix.env }} -t build-firmware | tee build-${{ matrix.env }}.log
+        shell: bash
+        run: |
+          set -o pipefail
+          platformio run -e "${{ matrix.env }}" -t build-firmware 2>&1 | tee "build-${{ matrix.env }}.log"
+
+      - name: Verify merged firmware exists
+        shell: bash
+        run: |
+          test -s "Bruce-${{ matrix.env }}.bin"
+          ls -lh "Bruce-${{ matrix.env }}.bin"
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bruce-${{ matrix.env }}
+          path: Bruce-${{ matrix.env }}.bin
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Build log tail
         if: always()
-        run: tail -n 60 build-${{ matrix.env }}.log || true
+        run: tail -n 60 "build-${{ matrix.env }}.log" || true
