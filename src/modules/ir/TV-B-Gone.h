@@ -90,7 +90,5 @@ void unlock_ir_tx();
 void precise_delay_us(uint32_t us);
 
 // Batch send functions for different code types
-void sendParsedCodeBatch(const IrCode *const *codes, uint8_t count, IRsend &irsend);
-void sendRawCodeBatch(const RawIrCode *const *codes, uint8_t count, IRsend &irsend);
 
 #endif
