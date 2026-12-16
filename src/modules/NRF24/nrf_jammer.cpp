@@ -4,8 +4,6 @@
 #include "nrf_common.h"
 #include <globals.h>
 
-static constexpr unsigned long NRF_SAFETY_TIMEOUT_MS = 30000UL;
-
 static void shuffleChannels(uint8_t *arr, size_t count) {
     for (size_t i = count - 1; i > 0; i--) {
         size_t j = esp_random() % (i + 1);
@@ -93,8 +91,6 @@ void nrf_jammer() {
         int hopIndex = 0;
         bool redraw = true;
         bool need_reshuffle = true;
-        bool safetyTimeoutReached = false;
-        unsigned long jamStartMs = millis();
         uint8_t shuffled_idx[124];
 #ifdef BRUCE_EVOLUTION
         // Set when the live power switch changes the profile; persisted once on
@@ -128,11 +124,6 @@ void nrf_jammer() {
         vTaskDelay(50 / portTICK_PERIOD_MS);
 
         while (true) {
-            if (millis() - jamStartMs >= NRF_SAFETY_TIMEOUT_MS) {
-                safetyTimeoutReached = true;
-                break;
-            }
-
             if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) {
                 if (OnX == 0) {
                     NRFSerial.println("RADIOS");
@@ -293,10 +284,9 @@ void nrf_jammer() {
 #endif
         }
 
- if (CHECK_NRF_SPI(mode)) {
+        if (CHECK_NRF_SPI(mode)) {
             NRFradio.stopConstCarrier();
             digitalWrite(bruceConfigPins.NRF24_bus.io0, LOW);
-
         }
         if ((CHECK_NRF_UART(mode)) || (CHECK_NRF_BOTH(mode))) { NRFSerial.println("OFF"); }
 
@@ -305,8 +295,6 @@ void nrf_jammer() {
         // shut down, so flipping the profile mid-jam costs no flash write.
         if (powerProfileDirty) bruceConfig.setNrf24PowerProfile(bruceConfig.nrf24PowerProfile);
 #endif
-
-        if (safetyTimeoutReached) { displayWarning("Safety timeout (30s) reached", true); }
 
     } else {
         displayError("NRF24 not found", true);
