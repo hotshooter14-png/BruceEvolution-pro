@@ -1,4 +1,3 @@
----
 name: Build BruceEvolution
 
 # BruceEvolution ships two M5StickS3 targets, not the whole Bruce board matrix.
@@ -93,10 +92,3 @@ jobs:
       - name: Build log tail
         if: always()
         run: tail -n 60 build-${{ matrix.env }}.log || true
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.env }}
-          path: Bruce-*.bin
-          retention-days: 7
-          if-no-files-found: error
