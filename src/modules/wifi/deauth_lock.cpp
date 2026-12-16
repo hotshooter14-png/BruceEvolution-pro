@@ -105,7 +105,7 @@ static void lockAddSta(const uint8_t *mac, int8_t rssi) {
 // Runs in the WiFi task: keep it allocation-free and short.
 static void lockSnifferCb(void *buf, wifi_promiscuous_pkt_type_t type) {
     if (!lockScanning) return;
-    if (type != WIFI_PKT_MGMT && type != WIFI_PKT_DATA) return;
+    if (type != WIFI_PKT_MGMT) return;
 
     auto *pkt = (wifi_promiscuous_pkt_t *)buf;
     const uint8_t *hdr = pkt->payload;
@@ -190,7 +190,7 @@ static void lockRun(const String &ssid) {
 
     lockScanning = true;
     esp_wifi_set_promiscuous_rx_cb(lockSnifferCb);
-    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL};
+    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT}; // FIX: MGMT only
     esp_wifi_set_promiscuous_filter(&filter);
     esp_wifi_set_promiscuous(true);
 
@@ -302,7 +302,7 @@ static uint8_t lockScanClients(uint8_t channel) {
 
     esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
     esp_wifi_set_promiscuous_rx_cb(lockSnifferCb);
-    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL};
+    wifi_promiscuous_filter_t filter = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT}; // FIX: MGMT only
     esp_wifi_set_promiscuous_filter(&filter);
     esp_wifi_set_promiscuous(true);
 
