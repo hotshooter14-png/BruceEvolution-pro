@@ -40,7 +40,7 @@ static bool sticks3IrRxCallback(
     const size_t capacity = sizeof(sticks3IrRxSymbols) / sizeof(sticks3IrRxSymbols[0]);
     sticks3IrRxSymbolCount = eventData->num_symbols < capacity ? eventData->num_symbols : capacity;
     sticks3IrRxDone = true;
-    return false;
+    return true;
 }
 
 static bool sticks3IrRxBegin() {
@@ -104,7 +104,6 @@ static bool sticks3IrRxBegin() {
 static void sticks3IrRxStop() {
     sticks3IrRxReady = false;
     sticks3IrRxDone = false;
-    sticks3IrRxSymbolCount = 0;
     if (sticks3IrRxEnabled && sticks3IrRxChannel != nullptr) {
         rmt_disable(sticks3IrRxChannel);
         sticks3IrRxEnabled = false;
@@ -117,6 +116,9 @@ static String sticks3IrRxTakeRaw() {
     for (size_t i = 0; i < count && i < (sizeof(sticks3IrRxSymbols) / sizeof(sticks3IrRxSymbols[0])); ++i) {
         const uint16_t mark = sticks3IrRxSymbols[i].duration0;
         const uint16_t space = sticks3IrRxSymbols[i].duration1;
+        // Keep the serialized timing stream mark-first if a malformed capture
+        // begins with a space-only symbol.
+        if (i == 0 && mark == 0) continue;
         if (mark > 0) {
             if (rawData.length()) rawData += " ";
             rawData += String(mark);
@@ -127,6 +129,83 @@ static String sticks3IrRxTakeRaw() {
         }
     }
     return rawData;
+}
+
+// IRremoteESP8266's installed IRrecv API exposes decode(decode_results*)
+// only; it has no public overload accepting an external raw timing buffer.
+// Decode NEC directly from the RMT symbols and preserve RAW fallback for
+// every protocol that does not match these timings.
+static uint8_t sticks3IrRxReverse8(uint8_t value) {
+    value = (value >> 4) | (value << 4);
+    value = ((value & 0xCC) >> 2) | ((value & 0x33) << 2);
+    value = ((value & 0xAA) >> 1) | ((value & 0x55) << 1);
+    return value;
+}
+
+static bool sticks3IrRxInRange(uint16_t value, uint16_t low, uint16_t high) {
+    return value >= low && value <= high;
+}
+
+static bool sticks3IrRxTryDecode(decode_results *out) {
+    if (out == nullptr) return false;
+    memset(out, 0, sizeof(*out));
+    out->decode_type = decode_type_t::UNKNOWN;
+
+    const size_t count = sticks3IrRxSymbolCount;
+    // One header symbol followed by 32 mark/space data symbols.
+    if (count < 33) return false;
+
+    const uint16_t headerMark = sticks3IrRxSymbols[0].duration0;
+    const uint16_t headerSpace = sticks3IrRxSymbols[0].duration1;
+    if (!sticks3IrRxInRange(headerMark, 8000, 10000) ||
+        !sticks3IrRxInRange(headerSpace, 4000, 5000)) return false;
+
+    uint32_t received = 0;
+    for (uint8_t bit = 0; bit < 32; ++bit) {
+        const rmt_symbol_word_t &symbol = sticks3IrRxSymbols[bit + 1];
+        if (!sticks3IrRxInRange(symbol.duration0, 350, 750)) return false;
+
+        const uint16_t space = symbol.duration1;
+        if (sticks3IrRxInRange(space, 350, 750)) {
+            // bit 0
+        } else if (sticks3IrRxInRange(space, 1300, 2100)) {
+            received |= (static_cast<uint32_t>(1) << bit);
+        } else {
+            return false;
+        }
+    }
+
+    const uint8_t addressLow = received & 0xFF;
+    const uint8_t addressHighOrInverse = (received >> 8) & 0xFF;
+    const uint8_t command = (received >> 16) & 0xFF;
+    const uint8_t commandInverse = (received >> 24) & 0xFF;
+
+    // NEC and NEC-extended both retain the command/inverse pair. Standard
+    // NEC uses an address/inverse pair; extended NEC uses a 16-bit address.
+    if (static_cast<uint8_t>(~command) != commandInverse) return false;
+
+    uint32_t address = 0;
+    if (static_cast<uint8_t>(~addressLow) == addressHighOrInverse) {
+        address = addressLow;
+    } else {
+        address = (static_cast<uint16_t>(addressHighOrInverse) << 8) | addressLow;
+    }
+
+    // Match IRremoteESP8266's decodeNEC() representation: matchGeneric()
+    // accumulates each transmitted LSB-first byte in bit-reversed form.
+    const uint32_t value =
+        (static_cast<uint32_t>(sticks3IrRxReverse8(addressLow)) << 24) |
+        (static_cast<uint32_t>(sticks3IrRxReverse8(addressHighOrInverse)) << 16) |
+        (static_cast<uint32_t>(sticks3IrRxReverse8(command)) << 8) |
+        sticks3IrRxReverse8(commandInverse);
+
+    out->decode_type = decode_type_t::NEC;
+    out->address = address;
+    out->command = command; // Keep the un-inverted 8-bit command for sender.
+    out->bits = 32;
+    out->value = value;
+    out->repeat = false;
+    return true;
 }
 #endif
 
@@ -402,15 +481,29 @@ void IrRead::read_signal() {
     if (_read_signal || !sticks3IrRxReady || !sticks3IrRxDone) return;
     sticks3IrRxDone = false;
     _captured_raw_signal = sticks3IrRxTakeRaw();
+    sticks3IrRxStop(); // Disarm while the captured signal is displayed.
     if (_captured_raw_signal.isEmpty()) {
         sticks3IrRxBegin();
         return;
     }
     _read_signal = true;
-    raw = true; // Keep the full captured waveform for replay on any IR protocol.
+
+    // Decode NEC/NEC-extended when its complete timing pattern matches.
+    // All other protocols retain the untouched raw waveform for replay.
+    const bool decoded = sticks3IrRxTryDecode(&results);
+    raw = !decoded;
+
     display_banner();
-    padprintln("Protocol: RAW (RMT)");
-    padprintln("Symbols: " + String(sticks3IrRxSymbolCount));
+    if (!raw) {
+        String proto = getParsedProtocolName(results);
+        padprintln("Protocol: " + (proto.length() ? proto : "UNKNOWN"));
+        padprintln("Bits: " + String(results.bits));
+        padprintln("Address: " + uint32ToString(results.address));
+        padprintln("Command: " + uint32ToString(necCommandWithInverse(results.command)));
+    } else {
+        padprintln("Protocol: RAW (RMT)");
+        padprintln("Symbols: " + String(sticks3IrRxSymbolCount));
+    }
     padprint("RAW Data Captured:");
     tft.println(_captured_raw_signal.substring(0, 45) +
                 (_captured_raw_signal.length() > 45 ? "..." : ""));
