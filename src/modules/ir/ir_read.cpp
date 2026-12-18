@@ -650,10 +650,10 @@ String IrRead::loop_headless(int max_loops) {
     if (_captured_raw_signal.isEmpty()) return "";
     raw = true;
 
-    String r = "Filetype: IR signals file\\n";
-    r += "Version: 1\\n";
-    r += "#\\n";
-    r += "#\\n";
+    String r = "Filetype: IR signals file\n";
+    r += "Version: 1\n";
+    r += "#\n";
+    r += "#\n";
     strDeviceContent = "";
     append_to_file_str("Unknown");
     r += strDeviceContent;
