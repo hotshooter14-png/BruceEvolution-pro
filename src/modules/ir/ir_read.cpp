@@ -18,6 +18,109 @@
 #include <IRutils.h>
 #include <globals.h>
 
+#if defined(ARDUINO_M5STICK_S3)
+#include <M5Unified.h>
+#include <driver/rmt_rx.h>
+
+// StickS3's onboard IR receiver (GPIO42) must use the ESP32-S3 RMT RX
+// peripheral. IRremoteESP8266's GPIO interrupt receiver cannot capture it.
+static rmt_channel_handle_t sticks3IrRxChannel = nullptr;
+static rmt_symbol_word_t sticks3IrRxSymbols[128];
+static volatile bool sticks3IrRxDone = false;
+static volatile size_t sticks3IrRxSymbolCount = 0;
+static bool sticks3IrRxEnabled = false;
+static bool sticks3IrRxReady = false;
+
+static bool sticks3IrRxCallback(
+    rmt_channel_handle_t,
+    const rmt_rx_done_event_data_t *eventData,
+    void *
+) {
+    sticks3IrRxSymbolCount = eventData->num_symbols;
+    sticks3IrRxDone = true;
+    return true;
+}
+
+static bool sticks3IrRxBegin() {
+    if (sticks3IrRxChannel == nullptr) {
+        rmt_rx_channel_config_t channelConfig = {};
+        channelConfig.gpio_num = GPIO_NUM_42;
+        channelConfig.clk_src = RMT_CLK_SRC_DEFAULT;
+        channelConfig.resolution_hz = 1000000; // 1 tick = 1 microsecond
+        channelConfig.mem_block_symbols = 128;
+
+        esp_err_t err = rmt_new_rx_channel(&channelConfig, &sticks3IrRxChannel);
+        if (err != ESP_OK) {
+            Serial.printf("StickS3 RMT RX create failed: %s\\n", esp_err_to_name(err));
+            return false;
+        }
+
+        rmt_rx_event_callbacks_t callbacks = {};
+        callbacks.on_recv_done = sticks3IrRxCallback;
+        err = rmt_rx_register_event_callbacks(sticks3IrRxChannel, &callbacks, nullptr);
+        if (err != ESP_OK) {
+            Serial.printf("StickS3 RMT RX callback setup failed: %s\\n", esp_err_to_name(err));
+            rmt_del_channel(sticks3IrRxChannel);
+            sticks3IrRxChannel = nullptr;
+            return false;
+        }
+    }
+
+    if (!sticks3IrRxEnabled) {
+        esp_err_t err = rmt_enable(sticks3IrRxChannel);
+        if (err != ESP_OK) {
+            Serial.printf("StickS3 RMT RX enable failed: %s\\n", esp_err_to_name(err));
+            return false;
+        }
+        sticks3IrRxEnabled = true;
+    }
+
+    sticks3IrRxDone = false;
+    sticks3IrRxSymbolCount = 0;
+    rmt_receive_config_t receiveConfig = {};
+    receiveConfig.signal_range_min_ns = 1000;
+    receiveConfig.signal_range_max_ns = 20000000;
+
+    esp_err_t err = rmt_receive(
+        sticks3IrRxChannel,
+        sticks3IrRxSymbols,
+        sizeof(sticks3IrRxSymbols),
+        &receiveConfig
+    );
+    if (err != ESP_OK) {
+        Serial.printf("StickS3 RMT RX start failed: %s\\n", esp_err_to_name(err));
+        return false;
+    }
+    sticks3IrRxReady = true;
+    return true;
+}
+
+static void sticks3IrRxStop() {
+    if (sticks3IrRxEnabled && sticks3IrRxChannel != nullptr) {
+        rmt_disable(sticks3IrRxChannel);
+        sticks3IrRxEnabled = false;
+    }
+}
+
+static String sticks3IrRxTakeRaw() {
+    String rawData;
+    const size_t count = sticks3IrRxSymbolCount;
+    for (size_t i = 0; i < count && i < (sizeof(sticks3IrRxSymbols) / sizeof(sticks3IrRxSymbols[0])); ++i) {
+        const uint16_t mark = sticks3IrRxSymbols[i].duration0;
+        const uint16_t space = sticks3IrRxSymbols[i].duration1;
+        if (mark > 0) {
+            if (rawData.length()) rawData += " ";
+            rawData += String(mark);
+        }
+        if (space > 0) {
+            if (rawData.length()) rawData += " ";
+            rawData += String(space);
+        }
+    }
+    return rawData;
+}
+#endif
+
 #define IR_FREQUENCY 38000
 #define DUTY_CYCLE 0.330000
 
@@ -77,8 +180,19 @@ static String getParsedProtocolName(const decode_results &r) {
 }
 
 void IrRead::setup() {
+#if defined(ARDUINO_M5STICK_S3)
+    // M5Stack explicitly requires the speaker amplifier to be off for IR RX.
+    M5.Speaker.end();
+    setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
+    if (!sticks3IrRxBegin()) {
+        displayError("StickS3 RMT IR RX init failed", true);
+        returnToMenu = true;
+        return;
+    }
+#else
 #ifndef BRUCE_EVOLUTION
     irrecv.enableIRIn();
+#endif
 #endif
 
 #ifdef USE_BOOST
@@ -91,10 +205,9 @@ void IrRead::setup() {
     }
     if (count == 0) gsetIrRxPin(true);
 
+#if !defined(ARDUINO_M5STICK_S3)
 #ifdef BRUCE_EVOLUTION
-    // Enable internal pull-up and wait for receiver line to settle HIGH before arming ISR
-    // so power-on inrush on active-LOW open-collector IR receivers (e.g. M5StickS3 G42)
-    // does not trigger ghost captures.
+    // Preserve the existing GPIO receiver setup for every non-StickS3 board.
     setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
     {
         unsigned long settleStart = millis();
@@ -116,6 +229,7 @@ void IrRead::setup() {
     irrecv.enableIRIn(true);
 #else
     setup_ir_pin(bruceConfigPins.irRx, INPUT);
+#endif
 #endif
     if (headless) return;
     returnToMenu = true;
@@ -164,7 +278,13 @@ void IrRead::setup() {
         {"Menu",                 yield},
     };
     loopOptions(options);
+#if defined(ARDUINO_M5STICK_S3)
+    sticks3IrRxStop();
+    // Restore normal speaker availability after leaving IR Read.
+    M5.Speaker.begin();
+#else
     irrecv.disableIRIn();
+#endif
 }
 
 void IrRead::loop() {
@@ -265,6 +385,25 @@ void IrRead::display_btn_options() {
 }
 
 void IrRead::read_signal() {
+#if defined(ARDUINO_M5STICK_S3)
+    if (_read_signal || !sticks3IrRxReady || !sticks3IrRxDone) return;
+    sticks3IrRxDone = false;
+    _captured_raw_signal = sticks3IrRxTakeRaw();
+    if (_captured_raw_signal.isEmpty()) {
+        sticks3IrRxBegin();
+        return;
+    }
+    _read_signal = true;
+    raw = true; // Keep the full captured waveform for replay on any IR protocol.
+    display_banner();
+    padprintln("Protocol: RAW (RMT)");
+    padprintln("Symbols: " + String(sticks3IrRxSymbolCount));
+    padprint("RAW Data Captured:");
+    tft.println(_captured_raw_signal.substring(0, 45) +
+                (_captured_raw_signal.length() > 45 ? "..." : ""));
+    display_btn_options();
+    delay(300);
+#else
     if (_read_signal || !irrecv.decode(&results)) return;
 
     _read_signal = true;
@@ -286,13 +425,18 @@ void IrRead::read_signal() {
 
     display_btn_options();
     delay(500);
+#endif
 }
 
 void IrRead::discard_signal() {
     if (!_read_signal) return;
     _emulate_mode = false;
     _captured_raw_signal = "";
+#if defined(ARDUINO_M5STICK_S3)
+    sticks3IrRxBegin();
+#else
     irrecv.resume();
+#endif
     begin();
 }
 
@@ -379,7 +523,11 @@ void IrRead::append_to_file_str(const String &btn_name) {
         strDeviceContent += "type: raw\n";
         strDeviceContent += "frequency: " + String(IR_FREQUENCY) + "\n";
         strDeviceContent += "duty_cycle: " + String(DUTY_CYCLE) + "\n";
+#if defined(ARDUINO_M5STICK_S3)
+        strDeviceContent += "data: " + _captured_raw_signal + "\n";
+#else
         strDeviceContent += "data: " + parse_raw_signal() + "\n";
+#endif
     } else {
         strDeviceContent += "type: parsed\n";
         switch (results.decode_type) {
@@ -450,7 +598,7 @@ void IrRead::save_device() {
             {"LittleFS", [&]() { fs = &LittleFS; }},
         };
 
-        if (loopOptions(options) < 0) { irrecv.resume(); begin(); return; } // Esc cancels the save
+        if (loopOptions(options) < 0) {\n#if defined(ARDUINO_M5STICK_S3)\n            sticks3IrRxBegin();\n#else\n            irrecv.resume();\n#endif\n            begin(); return;\n        } // Esc cancels the save
     } else if (sdCardAvailable) {
         fs = &SD;
     } else if (littleFsAvailable) {
@@ -471,7 +619,11 @@ void IrRead::save_device() {
 
     delay(1000);
 
+#if defined(ARDUINO_M5STICK_S3)
+    sticks3IrRxBegin();
+#else
     irrecv.resume();
+#endif
     begin();
 }
 
