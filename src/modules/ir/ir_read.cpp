@@ -51,7 +51,7 @@ static bool sticks3IrRxBegin() {
 
         esp_err_t err = rmt_new_rx_channel(&channelConfig, &sticks3IrRxChannel);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX create failed: %s\\n", esp_err_to_name(err));
+            Serial.printf("StickS3 RMT RX create failed: %s\n", esp_err_to_name(err));
             return false;
         }
 
@@ -59,7 +59,7 @@ static bool sticks3IrRxBegin() {
         callbacks.on_recv_done = sticks3IrRxCallback;
         err = rmt_rx_register_event_callbacks(sticks3IrRxChannel, &callbacks, nullptr);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX callback setup failed: %s\\n", esp_err_to_name(err));
+            Serial.printf("StickS3 RMT RX callback setup failed: %s\n", esp_err_to_name(err));
             rmt_del_channel(sticks3IrRxChannel);
             sticks3IrRxChannel = nullptr;
             return false;
@@ -69,7 +69,7 @@ static bool sticks3IrRxBegin() {
     if (!sticks3IrRxEnabled) {
         esp_err_t err = rmt_enable(sticks3IrRxChannel);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX enable failed: %s\\n", esp_err_to_name(err));
+            Serial.printf("StickS3 RMT RX enable failed: %s\n", esp_err_to_name(err));
             return false;
         }
         sticks3IrRxEnabled = true;
@@ -88,7 +88,7 @@ static bool sticks3IrRxBegin() {
         &receiveConfig
     );
     if (err != ESP_OK) {
-        Serial.printf("StickS3 RMT RX start failed: %s\\n", esp_err_to_name(err));
+        Serial.printf("StickS3 RMT RX start failed: %s\n", esp_err_to_name(err));
         return false;
     }
     sticks3IrRxReady = true;
@@ -598,7 +598,15 @@ void IrRead::save_device() {
             {"LittleFS", [&]() { fs = &LittleFS; }},
         };
 
-        if (loopOptions(options) < 0) {\n#if defined(ARDUINO_M5STICK_S3)\n            sticks3IrRxBegin();\n#else\n            irrecv.resume();\n#endif\n            begin(); return;\n        } // Esc cancels the save
+        if (loopOptions(options) < 0) {
+#if defined(ARDUINO_M5STICK_S3)
+            sticks3IrRxBegin();
+#else
+            irrecv.resume();
+#endif
+            begin();
+            return;
+        } // Esc cancels the save
     } else if (sdCardAvailable) {
         fs = &SD;
     } else if (littleFsAvailable) {
@@ -628,7 +636,29 @@ void IrRead::save_device() {
 }
 
 String IrRead::loop_headless(int max_loops) {
+#if defined(ARDUINO_M5STICK_S3)
+    while (!sticks3IrRxDone) {
+        if (max_loops-- <= 0) {
+            Serial.println("timeout");
+            return "";
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    sticks3IrRxDone = false;
+    _captured_raw_signal = sticks3IrRxTakeRaw();
+    sticks3IrRxStop();
+    if (_captured_raw_signal.isEmpty()) return "";
+    raw = true;
 
+    String r = "Filetype: IR signals file\\n";
+    r += "Version: 1\\n";
+    r += "#\\n";
+    r += "#\\n";
+    strDeviceContent = "";
+    append_to_file_str("Unknown");
+    r += strDeviceContent;
+    return r;
+#else
     while (!irrecv.decode(&results)) {
         max_loops -= 1;
         if (max_loops <= 0) {
@@ -657,6 +687,7 @@ String IrRead::loop_headless(int max_loops) {
     r += strDeviceContent;
 
     return r;
+#endif
 }
 
 bool IrRead::write_file(String filename, FS *fs) {
