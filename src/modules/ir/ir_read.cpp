@@ -536,11 +536,7 @@ void IrRead::append_to_file_str(const String &btn_name) {
         strDeviceContent += "type: raw\n";
         strDeviceContent += "frequency: " + String(IR_FREQUENCY) + "\n";
         strDeviceContent += "duty_cycle: " + String(DUTY_CYCLE) + "\n";
-#if defined(ARDUINO_M5STICK_S3)
         strDeviceContent += "data: " + _captured_raw_signal + "\n";
-#else
-        strDeviceContent += "data: " + parse_raw_signal() + "\n";
-#endif
     } else {
         strDeviceContent += "type: parsed\n";
         switch (results.decode_type) {
