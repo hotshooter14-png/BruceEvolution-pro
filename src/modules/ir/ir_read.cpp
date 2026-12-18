@@ -36,12 +36,18 @@ static bool sticks3IrRxCallback(
     const rmt_rx_done_event_data_t *eventData,
     void *
 ) {
-    sticks3IrRxSymbolCount = eventData->num_symbols;
+    if (eventData == nullptr) return false;
+    const size_t capacity = sizeof(sticks3IrRxSymbols) / sizeof(sticks3IrRxSymbols[0]);
+    sticks3IrRxSymbolCount = eventData->num_symbols < capacity ? eventData->num_symbols : capacity;
     sticks3IrRxDone = true;
-    return true;
+    return false;
 }
 
 static bool sticks3IrRxBegin() {
+    sticks3IrRxReady = false;
+    sticks3IrRxDone = false;
+    sticks3IrRxSymbolCount = 0;
+
     if (sticks3IrRxChannel == nullptr) {
         rmt_rx_channel_config_t channelConfig = {};
         channelConfig.gpio_num = GPIO_NUM_42;
@@ -96,6 +102,9 @@ static bool sticks3IrRxBegin() {
 }
 
 static void sticks3IrRxStop() {
+    sticks3IrRxReady = false;
+    sticks3IrRxDone = false;
+    sticks3IrRxSymbolCount = 0;
     if (sticks3IrRxEnabled && sticks3IrRxChannel != nullptr) {
         rmt_disable(sticks3IrRxChannel);
         sticks3IrRxEnabled = false;
@@ -183,13 +192,21 @@ void IrRead::setup() {
 #if defined(ARDUINO_M5STICK_S3)
     // M5Stack explicitly requires the speaker amplifier to be off for IR RX.
     M5.Speaker.end();
-    setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
+    // RMT configures the StickS3 onboard IR RX pin directly.
     if (!sticks3IrRxBegin()) {
+        M5.Speaker.begin();
         displayError("StickS3 RMT IR RX init failed", true);
         returnToMenu = true;
         return;
     }
 #else
+    setup_ir_pin(bruceConfigPins.irRx,
+#ifdef BRUCE_EVOLUTION
+                 INPUT_PULLUP
+#else
+                 INPUT
+#endif
+    );
 #ifndef BRUCE_EVOLUTION
     irrecv.enableIRIn();
 #endif
@@ -207,8 +224,6 @@ void IrRead::setup() {
 
 #if !defined(ARDUINO_M5STICK_S3)
 #ifdef BRUCE_EVOLUTION
-    // Preserve the existing GPIO receiver setup for every non-StickS3 board.
-    setup_ir_pin(bruceConfigPins.irRx, INPUT_PULLUP);
     {
         unsigned long settleStart = millis();
         unsigned long highSince = 0;
@@ -227,8 +242,6 @@ void IrRead::setup() {
         }
     }
     irrecv.enableIRIn(true);
-#else
-    setup_ir_pin(bruceConfigPins.irRx, INPUT);
 #endif
 #endif
     if (headless) return;
@@ -640,6 +653,7 @@ String IrRead::loop_headless(int max_loops) {
     while (!sticks3IrRxDone) {
         if (max_loops-- <= 0) {
             Serial.println("timeout");
+            sticks3IrRxStop();
             return "";
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
