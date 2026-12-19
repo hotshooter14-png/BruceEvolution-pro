@@ -5,7 +5,10 @@
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
 #include <globals.h>
 
-#define MAX_JAMMER_RUNTIME 30000 // 30 seconds max runtime for jammer (safety cutoff)
+// ── MODIFIED: No runtime limit (was 30000 = 30 seconds) ──
+// Set to 0xFFFFFFFF for effectively unlimited runtime.
+// The jammer will only stop when the user presses ESC.
+#define MAX_JAMMER_RUNTIME 0xFFFFFFFFUL
 
 static const uint32_t MAX_SEQUENCE = 50;
 static const uint32_t DURATION_CYCLES = 3;
@@ -268,7 +271,8 @@ void RFJammer::run_full_jammer() {
             update_display(currentTime - startTime);
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
     }
     digitalWrite(nTransmitterPin, LOW);
 }
@@ -334,7 +338,8 @@ void RFJammer::run_itmt_jammer() {
             pulseCount += 200;
         }
 
-        if (millis() - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (millis() - startTime > MAX_JAMMER_RUNTIME) break;
     }
     digitalWrite(nTransmitterPin, LOW);
 }
@@ -408,7 +413,8 @@ void RFJammer::run_noise_jammer() {
             break;
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
 
         delay(50); // Low CPU usage since hardware handles TX
     }
@@ -500,7 +506,8 @@ void RFJammer::run_sweep_jammer() {
             update_display(currentTime - startTime);
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
     }
 
     digitalWrite(nTransmitterPin, LOW);
