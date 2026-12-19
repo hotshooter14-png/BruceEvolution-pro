@@ -106,6 +106,33 @@ static void stopTrackerStack(bool ownedStack, BLEScan *scan) {
     if (ownedStack && BLEDevice::isInitialized()) radioSafeBleDeinit();
 }
 
+static String trackerDisplayName(const NimBLEAdvertisedDevice *d, TrackerFilter kind) {
+    String advertised = (d && d->haveName()) ? String(d->getName().c_str()) : String("");
+    String lower = advertised;
+    lower.toLowerCase();
+
+    switch (kind) {
+        case TrackerFilter::Apple:
+            if (lower.indexOf("airtag") >= 0) return "Apple (AirTag)";
+            if (lower.indexOf("find my") >= 0 || lower.indexOf("findmy") >= 0) return "Apple (Find My)";
+            return "Apple device";
+        case TrackerFilter::Samsung:
+            if (lower.indexOf("smarttag") >= 0) return "Samsung (SmartTag)";
+            return "Samsung device";
+        case TrackerFilter::Tile:
+            return "Tile";
+        case TrackerFilter::MetaGlasses:
+            return "Meta Glasses";
+        case TrackerFilter::DroneRID:
+            return "Drone RID";
+        case TrackerFilter::BugSweep:
+            return advertised.length() ? String("Unclassified (") + advertised + ")" : String("Unclassified BLE");
+        case TrackerFilter::Everything:
+        default:
+            return advertised.length() ? advertised : String("Unclassified BLE");
+    }
+}
+
 static bool scanWindow(BLEScan *scan, uint32_t seconds, TrackerFilter filter, std::vector<TrackerRow> &rows) {
     if (!scan || !BLEDevice::isInitialized()) return false;
     if (scan->isScanning()) scan->stop();
@@ -133,7 +160,7 @@ static bool scanWindow(BLEScan *scan, uint32_t seconds, TrackerFilter filter, st
 
         TrackerRow row;
         row.mac = String(d->getAddress().toString().c_str());
-        row.name = d->haveName() ? String(d->getName().c_str()) : String("BLE device");
+        row.name = trackerDisplayName(d, kind);
         row.rssi = d->getRSSI();
         row.kind = kind;
         bool duplicate = false;
@@ -157,7 +184,7 @@ static void showTrackerList(const std::vector<TrackerRow> &rows, String &selecte
     std::vector<Option> deviceOptions;
     deviceOptions.reserve(rows.size() + 1);
     for (const auto &row : rows) {
-        String label = row.name + " " + row.mac.substring(12) + " (" + String(row.rssi) + "dBm)";
+        String label = row.name + " " + row.mac.substring(12) + " " + String(row.rssi) + "dBm";
         deviceOptions.emplace_back(label, [&, mac = row.mac]() { selectedMac = mac; });
     }
     deviceOptions.emplace_back("Back", []() {});
