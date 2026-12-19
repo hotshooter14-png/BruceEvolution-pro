@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <vector>
 #include <string>
+#include <utility>
 
 #include "core/display.h"
 #include "core/radio_mem.h"
@@ -109,7 +110,7 @@ static bool scanWindow(BLEScan *scan, uint32_t seconds, TrackerFilter filter, st
     if (!scan || !BLEDevice::isInitialized()) return false;
     if (scan->isScanning()) scan->stop();
     scan->clearResults();
-    if (!scan->start(seconds, false)) return false;
+    if (!scan->start(seconds * 1000UL, false)) return false;
 
     const uint32_t started = millis();
     while (scan->isScanning()) {
@@ -195,7 +196,7 @@ static void huntTarget(BLEScan *scan, const String &mac) {
     uint32_t lastDraw = 0;
     while (!check(EscPress)) {
         std::vector<TrackerRow> rows;
-        scanWindow(scan, 1, TrackerFilter::Everything, rows);
+        if (!scanWindow(scan, 1, TrackerFilter::Everything, rows)) break;
         for (const auto &row : rows) {
             if (row.mac.equalsIgnoreCase(mac)) {
                 lastRssi = row.rssi;
@@ -242,6 +243,9 @@ void bleTrackerMenu() {
     std::vector<TrackerRow> rows;
     drawMainBorderWithTitle("Tracker scan");
     tft.drawCentreString(filterName(selectedFilter), tftWidth / 2, 38, 1);
+    if (selectedFilter == TrackerFilter::BugSweep) {
+        tft.drawCentreString("Unclassified only - not proof", tftWidth / 2, 49, 1);
+    }
     tft.drawCentreString("Scanning nearby BLE...", tftWidth / 2, 58, 1);
     bool scanned = scanWindow(scan, 5, selectedFilter, rows);
 
