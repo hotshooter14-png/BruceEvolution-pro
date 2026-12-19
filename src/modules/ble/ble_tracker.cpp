@@ -114,7 +114,7 @@ static String trackerDisplayName(const NimBLEAdvertisedDevice *d, TrackerFilter 
     switch (kind) {
         case TrackerFilter::Apple:
             if (lower.indexOf("airtag") >= 0) return "Apple (AirTag)";
-            if (lower.indexOf("find my") >= 0 || lower.indexOf("findmy") >= 0) return "Apple (Find My)";
+            if (lower.indexOf("find my") >= 0 || lower.indexOf("findmy") >= 0) return "Apple (FindMy)";
             if (lower.indexOf("iphone") >= 0) return "Apple (iPhone)";
             if (lower.indexOf("ipad") >= 0) return "Apple (iPad)";
             return advertised.length() ? String("Apple (") + advertised + ")" : String("Apple device");
@@ -182,26 +182,27 @@ static bool scanWindow(BLEScan *scan, uint32_t seconds, TrackerFilter filter, st
     return true;
 }
 
-static void showTrackerList(const std::vector<TrackerRow> &rows, String &selectedMac) {
+static void showTrackerList(const std::vector<TrackerRow> &rows, String &selectedMac, String &selectedName) {
     std::vector<Option> deviceOptions;
     deviceOptions.reserve(rows.size() + 1);
     for (const auto &row : rows) {
         String label = row.name + " " + row.mac.substring(12) + " " + String(row.rssi) + "dBm";
-        deviceOptions.emplace_back(label, [&, mac = row.mac]() { selectedMac = mac; });
+        deviceOptions.emplace_back(label, [&, mac = row.mac, name = row.name]() { selectedMac = mac; selectedName = name; });
     }
     deviceOptions.emplace_back("Back", []() {});
     int choice = loopOptions(deviceOptions, MENU_TYPE_SUBMENU, "Tracker targets");
     if (choice < 0 || choice >= (int)rows.size()) selectedMac = "";
 }
 
-static void drawHuntScreen(const String &mac, int rssi, bool signal, uint32_t pulse) {
+static void drawHuntScreen(const String &name, const String &mac, int rssi, bool signal, uint32_t pulse) {
     drawMainBorderWithTitle("HUNT");
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.drawCentreString(mac, tftWidth / 2, 25, 1);
+    tft.drawCentreString(name.substring(0, 26), tftWidth / 2, 23, 1);
+    tft.drawCentreString(mac.substring(12), tftWidth / 2, 36, 1);
 
     const String status = signal ? "SIGNAL" : "NO SIGNAL";
-    tft.drawCentreString(status, tftWidth / 2, 43, 2);
-    tft.drawCentreString(signal ? String(rssi) + " dBm" : String("--- dBm"), tftWidth / 2, 67, 4);
+    tft.drawCentreString(status, tftWidth / 2, 51, 2);
+    tft.drawCentreString(signal ? String(rssi) + " dBm" : String("--- dBm"), tftWidth / 2, 73, 4);
 
     const int x = 14, y = 101, w = tftWidth - 28, h = 13;
     tft.drawRect(x, y, w, h, bruceConfig.priColor);
@@ -219,7 +220,7 @@ static void drawHuntScreen(const String &mac, int rssi, bool signal, uint32_t pu
     tft.drawCentreString("ESC: stop hunting", tftWidth / 2, tftHeight - 16, 1);
 }
 
-static void huntTarget(BLEScan *scan, const String &mac) {
+static void huntTarget(BLEScan *scan, const String &mac, const String &name) {
     int lastRssi = -100;
     uint32_t lastSeen = 0;
     uint32_t lastDraw = 0;
@@ -236,7 +237,7 @@ static void huntTarget(BLEScan *scan, const String &mac) {
         bool signal = lastSeen != 0 && (millis() - lastSeen) < 3500;
         if (millis() - lastDraw > 250) {
             lastDraw = millis();
-            drawHuntScreen(mac, lastRssi, signal, millis() / (signal ? (lastRssi > -55 ? 80 : lastRssi > -70 ? 160 : 300) : 1200));
+            drawHuntScreen(name, mac, lastRssi, signal, millis() / (signal ? (lastRssi > -55 ? 80 : lastRssi > -70 ? 160 : 300) : 1200));
         }
         vTaskDelay(pdMS_TO_TICKS(30));
     }
@@ -279,9 +280,10 @@ void bleTrackerMenu() {
     bool scanned = scanWindow(scan, 5, selectedFilter, rows);
 
     String selectedMac;
+    String selectedName;
     if (scanned && !rows.empty()) {
-        showTrackerList(rows, selectedMac);
-        if (selectedMac.length()) huntTarget(scan, selectedMac);
+        showTrackerList(rows, selectedMac, selectedName);
+        if (selectedMac.length()) huntTarget(scan, selectedMac, selectedName);
     } else if (scanned) {
         displayInfo(selectedFilter == TrackerFilter::BugSweep
                         ? "No unclassified BLE advertisements found"
