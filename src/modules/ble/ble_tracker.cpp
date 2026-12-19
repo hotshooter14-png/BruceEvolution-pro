@@ -115,16 +115,19 @@ static String trackerDisplayName(const NimBLEAdvertisedDevice *d, TrackerFilter 
         case TrackerFilter::Apple:
             if (lower.indexOf("airtag") >= 0) return "Apple (AirTag)";
             if (lower.indexOf("find my") >= 0 || lower.indexOf("findmy") >= 0) return "Apple (Find My)";
-            return "Apple device";
+            if (lower.indexOf("iphone") >= 0) return "Apple (iPhone)";
+            if (lower.indexOf("ipad") >= 0) return "Apple (iPad)";
+            return advertised.length() ? String("Apple (") + advertised + ")" : String("Apple device");
         case TrackerFilter::Samsung:
             if (lower.indexOf("smarttag") >= 0) return "Samsung (SmartTag)";
-            return "Samsung device";
+            if (lower.indexOf("galaxy") >= 0) return String("Samsung (") + advertised + ")";
+            return advertised.length() ? String("Samsung (") + advertised + ")" : String("Samsung device");
         case TrackerFilter::Tile:
-            return "Tile";
+            return advertised.length() ? String("Tile (") + advertised + ")" : String("Tile");
         case TrackerFilter::MetaGlasses:
-            return "Meta Glasses";
+            return advertised.length() ? String("Meta Glasses (") + advertised + ")" : String("Meta Glasses");
         case TrackerFilter::DroneRID:
-            return "Drone RID";
+            return advertised.length() ? String("Drone RID (") + advertised + ")" : String("Drone RID");
         case TrackerFilter::BugSweep:
             return advertised.length() ? String("Unclassified (") + advertised + ")" : String("Unclassified BLE");
         case TrackerFilter::Everything:
@@ -132,7 +135,6 @@ static String trackerDisplayName(const NimBLEAdvertisedDevice *d, TrackerFilter 
             return advertised.length() ? advertised : String("Unclassified BLE");
     }
 }
-
 static bool scanWindow(BLEScan *scan, uint32_t seconds, TrackerFilter filter, std::vector<TrackerRow> &rows) {
     if (!scan || !BLEDevice::isInitialized()) return false;
     if (scan->isScanning()) scan->stop();
