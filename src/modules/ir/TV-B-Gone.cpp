@@ -5,11 +5,6 @@ Optimizations for speed while maintaining 100% compatibility
 Added universal power-off codes auto-run after region-specific codes
 Added support for raw IR codes with 32-bit timing values
 
-AGGRESSIVE REBUILD:
-- Endless loop over NA + EU + universal parsed + universal raw
-- 3x back-to-back repeat per code, 2ms inter-code gap (was 205ms)
-- Cheap counter UI instead of per-code progress bar
-
 ------------------------------------------------------------
 LICENSE:
 ------------------------------------------------------------
@@ -50,10 +45,6 @@ Distributed under Creative Commons 2.5 -- Attribution & Share Alike
 // -for 8MHz Arduinos, a good starting value is 11
 // -for 16MHz Arduinos, a good starting value is 25
 #define DELAY_CNT 25
-
-// Aggression knobs
-#define IR_REPEAT       3     // back-to-back sends per code (sensor misses)
-#define IR_GAP_TENS_US  200   // 2 ms between codes (200 * 10us)
 
 void xmitCodeElement(uint16_t ontime, uint16_t offtime, uint8_t PWM_code);
 void quickflashLEDx(uint8_t x);
@@ -161,132 +152,89 @@ void unlock_ir_tx() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Pause handling: SelPress pauses, SelPress resumes, Esc aborts the whole run.
-// Returns false when the run must stop.
-// ---------------------------------------------------------------------------
-static bool irPauseIfRequested() {
-    if (!check(SelPress)) return !returnToMenu;
-
-    while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
-    displayTextLine("Paused");
-    while (!check(SelPress)) {
-        if (check(EscPress)) {
-            returnToMenu = true;
-            return false;
-        }
-        vTaskDelay(10 / portTICK_PERIOD_MS);
-    }
-    while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
-    return !returnToMenu;
-}
-
-// ---------------------------------------------------------------------------
-// Counter UI - repainted sparsely so it never becomes the bottleneck
-// ---------------------------------------------------------------------------
-static uint32_t irSentCount = 0;
-static uint32_t irLastPaint = 0;
-static const char *irPhaseName = "";
-
-static void irPaint(bool force = false) {
-    if (!force && irSentCount - irLastPaint < 25) return;
-    irLastPaint = irSentCount;
-
-    drawMainBorderWithTitle("TV-B-Gone");
-    tft.setTextSize(FP);
-    padprintln("Phase: " + String(irPhaseName));
-    padprintln("");
-    tft.setTextColor(TFT_GREEN, bruceConfig.bgColor);
-    padprintln("Sent: " + String(irSentCount));
-    tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    padprintln("Repeat x" + String(IR_REPEAT) + "  gap " + String(IR_GAP_TENS_US / 100) + "ms");
-    padprintln("");
-    padprintln("Looping all codes...");
-    padprintln("Press " BTN_ALIAS " = pause");
-    tft.drawString("Esc = stop", BORDER_PAD_X, tftHeight - 16);
-}
-
-// ---------------------------------------------------------------------------
-// Single code transmitters
-// ---------------------------------------------------------------------------
-static void sendOneParsed(const IrCode *code, IRsend &irsend) {
+// Send parsed protocol codes (16-bit times)
+void sendParsedCodeBatch(const IrCode *const *codes, uint8_t count, IRsend &irsend) {
     uint16_t rawData[300];
 
-    lock_ir_tx();
-    powerCode = code;
+    for (uint8_t i = 0; i < count; i++) {
+        lock_ir_tx();
+        powerCode = codes[i];
 
-    const uint8_t freq = powerCode->timer_val;
-    const uint8_t numpairs = powerCode->numpairs;
-    const uint8_t bitcompression = powerCode->bitcompression;
+        const uint8_t freq = powerCode->timer_val;
+        const uint8_t numpairs = powerCode->numpairs;
+        const uint8_t bitcompression = powerCode->bitcompression;
 
-    code_ptr = 0;
-    for (uint8_t k = 0; k < numpairs; k++) {
-        uint16_t ti = (read_bits(bitcompression)) * 2;
-        rawData[k * 2] = powerCode->times[ti] * 10;
-        rawData[(k * 2) + 1] = powerCode->times[ti + 1] * 10;
+        code_ptr = 0;
+        for (uint8_t k = 0; k < numpairs; k++) {
+            uint16_t ti = (read_bits(bitcompression)) * 2;
+            rawData[k * 2] = powerCode->times[ti] * 10;
+            rawData[(k * 2) + 1] = powerCode->times[ti + 1] * 10;
+        }
+
+        if (i % 5 == 0) {
+            progressHandler(i, count);
+        }
+
+        irsend.sendRaw(rawData, (numpairs * 2), freq);
+        unlock_ir_tx();
+        bitsleft_r = 0;
+        delay_ten_us(20500);
+
+        if (check(SelPress)) {
+            while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
+            displayTextLine("Paused");
+            while (!check(SelPress)) {
+                if (check(EscPress)) { returnToMenu = true; return; }
+                vTaskDelay(10 / portTICK_PERIOD_MS);
+            }
+            while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
+        }
+        if (returnToMenu) break;
     }
-
-    irsend.sendRaw(rawData, (numpairs * 2), freq);
-    unlock_ir_tx();
-    bitsleft_r = 0;
+    progressHandler(count, count);
 }
 
-static void sendOneRaw(const RawIrCode *code, IRsend &irsend) {
+// Send raw codes (32-bit times - cast to uint16_t for sendRaw, no multiplication)
+void sendRawCodeBatch(const RawIrCode *const *codes, uint8_t count, IRsend &irsend) {
     uint16_t rawData[300];
 
-    lock_ir_tx();
-    rawPowerCode = code;
+    for (uint8_t i = 0; i < count; i++) {
+        lock_ir_tx();
+        rawPowerCode = codes[i];
 
-    const uint8_t freq = rawPowerCode->timer_val;
-    const uint8_t numpairs = rawPowerCode->numpairs;
+        const uint8_t freq = rawPowerCode->timer_val;
+        const uint8_t numpairs = rawPowerCode->numpairs;
 
-    for (uint8_t k = 0; k < numpairs; k++) {
-        // Raw data is already in correct format - no multiplication needed
-        // Values > 65535 are truncated, matching the custom IR loader behavior
-        rawData[k * 2] = (uint16_t)(rawPowerCode->times[k * 2]);
-        rawData[(k * 2) + 1] = (uint16_t)(rawPowerCode->times[(k * 2) + 1]);
-    }
-
-    irsend.sendRaw(rawData, (numpairs * 2), freq);
-    unlock_ir_tx();
-    bitsleft_r = 0;
-}
-
-// ---------------------------------------------------------------------------
-// Batch senders: every code IR_REPEAT times, then a 2 ms gap
-// Returns false if the user aborted.
-// ---------------------------------------------------------------------------
-static bool sendParsedCodeBatch(const IrCode *const *codes, uint8_t count, IRsend &irsend) {
-    for (uint8_t idx = 0; idx < count; idx++) {
-        for (uint8_t rep = 0; rep < IR_REPEAT; rep++) {
-            sendOneParsed(codes[idx], irsend);
-            delay_ten_us(IR_GAP_TENS_US);
+        for (uint8_t k = 0; k < numpairs; k++) {
+            // Raw data is already in correct format - no multiplication needed
+            // Values > 65535 are truncated, matching the custom IR loader behavior
+            rawData[k * 2] = (uint16_t)(rawPowerCode->times[k * 2]);
+            rawData[(k * 2) + 1] = (uint16_t)(rawPowerCode->times[(k * 2) + 1]);
         }
-        irSentCount++;
-        irPaint();
 
-        if (!irPauseIfRequested()) return false;
-    }
-    return true;
-}
-
-static bool sendRawCodeBatch(const RawIrCode *const *codes, uint8_t count, IRsend &irsend) {
-    for (uint8_t idx = 0; idx < count; idx++) {
-        for (uint8_t rep = 0; rep < IR_REPEAT; rep++) {
-            sendOneRaw(codes[idx], irsend);
-            delay_ten_us(IR_GAP_TENS_US);
+        if (i % 5 == 0) {
+            progressHandler(i, count);
         }
-        irSentCount++;
-        irPaint();
 
-        if (!irPauseIfRequested()) return false;
+        irsend.sendRaw(rawData, (numpairs * 2), freq);
+        unlock_ir_tx();
+        bitsleft_r = 0;
+        delay_ten_us(20500);
+
+        if (check(SelPress)) {
+            while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
+            displayTextLine("Paused");
+            while (!check(SelPress)) {
+                if (check(EscPress)) { returnToMenu = true; return; }
+                vTaskDelay(10 / portTICK_PERIOD_MS);
+            }
+            while (check(SelPress)) vTaskDelay(10 / portTICK_PERIOD_MS);
+        }
+        if (returnToMenu) break;
     }
-    return true;
+    progressHandler(count, count);
 }
 
-// ---------------------------------------------------------------------------
-// Main entry: endless aggressive sweep
-// ---------------------------------------------------------------------------
 void StartTvBGone() {
     if (!init_ir_tx_mutex()) {
         displayRedStripe("Mutex init failed");
@@ -303,7 +251,7 @@ void StartTvBGone() {
     irsend.begin();
     setup_ir_pin(bruceConfigPins.irTx, OUTPUT);
 
-    // determine start region
+    // determine region
     options = {
         {"Region NA", [&]() { region = NA; }},
         {"Region EU", [&]() { region = EU; }},
@@ -311,60 +259,51 @@ void StartTvBGone() {
     addOptionToMainMenu();
 
     loopOptions(options);
-    if (returnToMenu) return;
 
-    check(SelPress);
+    if (!returnToMenu) {
+        bool endingEarly = false;
 
-    irSentCount = 0;
-    irLastPaint = 0;
-    returnToMenu = false;
+        check(SelPress);
 
-    // 0 = NA, 1 = EU, 2 = universal parsed, 3 = universal raw
-    // The chosen region goes first, then everything else, then it loops.
-    uint8_t order[4];
-    if (region == NA) {
-        order[0] = 0;
-        order[1] = 1;
-    } else {
-        order[0] = 1;
-        order[1] = 0;
-    }
-    order[2] = 2;
-    order[3] = 3;
-
-    static const char *phaseNames[4] = {"NA codes", "EU codes", "Universal parsed", "Universal raw"};
-
-    irPaint(true);
-
-    while (!returnToMenu) {
-        for (uint8_t slot = 0; slot < 4 && !returnToMenu; slot++) {
-            irPhaseName = phaseNames[order[slot]];
-            irPaint(true);
-
-            bool ok = true;
-            switch (order[slot]) {
-                case 0: ok = sendParsedCodeBatch(NApowerCodes, num_NAcodes, irsend); break;
-                case 1: ok = sendParsedCodeBatch(EUpowerCodes, num_EUcodes, irsend); break;
-                case 2:
-                    ok = sendParsedCodeBatch(UniversalParsedCodes, num_UniversalParsedCodes, irsend);
-                    break;
-                case 3: ok = sendRawCodeBatch(UniversalRawCodes, num_UniversalRawCodes, irsend); break;
-            }
-            if (!ok) break;
-
-            // brief breather between phases so the LED does not cook
-            delay_ten_us(IR_GAP_TENS_US * 20);
+        // Send region-specific codes
+        if (region == NA) {
+            displayTextLine("Sending NA codes...");
+            sendParsedCodeBatch(NApowerCodes, num_NAcodes, irsend);
+        } else {
+            displayTextLine("Sending EU codes...");
+            sendParsedCodeBatch(EUpowerCodes, num_EUcodes, irsend);
         }
-    }
 
-    // turnoff LED
-    digitalWrite(bruceConfigPins.irTx, LED_OFF);
+        // Send universal parsed codes if user didn't stop
+        if (!returnToMenu) {
+            displayTextLine("Sending universal parsed codes...");
+            sendParsedCodeBatch(UniversalParsedCodes, num_UniversalParsedCodes, irsend);
+        }
+
+        // Send universal raw codes if user didn't stop
+        if (!returnToMenu) {
+            displayTextLine("Sending universal raw codes...");
+            sendRawCodeBatch(UniversalRawCodes, num_UniversalRawCodes, irsend);
+        }
+
+        // Ensure final progress is shown
+        progressHandler(1, 1);
+
+        if (!returnToMenu) {
+            displayTextLine("All codes sent!");
+            delay_ten_us(MAX_WAIT_TIME);
+            delay_ten_us(MAX_WAIT_TIME);
+        } else {
+            displayRedStripe("User Stopped");
+            delay(2000);
+        }
+
+        // turnoff LED
+        digitalWrite(bruceConfigPins.irTx, LED_OFF);
 
 #ifdef USE_BOOST
-    /// DISABLE 5V OUTPUT
-    hal_pmic_disable_otg();
+        /// DISABLE 5V OUTPUT
+        hal_pmic_disable_otg();
 #endif
-
-    displayRedStripe("User Stopped");
-    delay(1500);
+    }
 }
