@@ -5,7 +5,10 @@
 #include <ELECHOUSE_CC1101_SRC_DRV.h>
 #include <globals.h>
 
-#define MAX_JAMMER_RUNTIME 30000 // 30 seconds max runtime for jammer (safety cutoff)
+// ── MODIFIED: No runtime limit (was 30000 = 30 seconds) ──
+// Set to 0xFFFFFFFF for effectively unlimited runtime.
+// The jammer will only stop when the user presses ESC.
+#define MAX_JAMMER_RUNTIME 0xFFFFFFFFUL
 
 static const uint32_t MAX_SEQUENCE = 50;
 static const uint32_t DURATION_CYCLES = 3;
@@ -203,26 +206,21 @@ void RFJammer::update_display(uint32_t elapsedMs) {
 }
 
 // ── FULL POWER: Maximum duty cycle continuous TX ────────────────
-// Aggressive multi-pattern approach: alternates between sustained carrier,
-// rapid micro-glitches, and burst disruption patterns for maximum spectral
-// pollution across the widest bandwidth possible.
 void RFJammer::run_full_jammer() {
     digitalWrite(nTransmitterPin, HIGH);
     uint32_t startTime = millis();
     uint32_t lastCheckTime = startTime;
     uint32_t lastDisplayTime = startTime;
-    uint8_t phase = 0; // Cycle through 3 attack phases
+    uint8_t phase = 0;
 
     while (sendRF) {
         uint32_t currentTime = millis();
         uint32_t elapsed = currentTime - startTime;
 
-        // Phase rotation every 100ms for maximum spectral diversity
         phase = (elapsed / 100) % 3;
 
         switch (phase) {
             case 0:
-                // Phase A: Ultra-rapid micro-glitches (1µs LOW every 4µs)
                 for (int i = 0; i < 100 && sendRF; i++) {
                     digitalWrite(nTransmitterPin, HIGH);
                     delayMicroseconds(3);
@@ -232,7 +230,6 @@ void RFJammer::run_full_jammer() {
                 }
                 break;
             case 1:
-                // Phase B: Variable-width burst disruption (2-20µs pulses)
                 for (int i = 0; i < 50 && sendRF; i++) {
                     uint32_t w = 2 + (micros() % 18);
                     digitalWrite(nTransmitterPin, HIGH);
@@ -243,7 +240,6 @@ void RFJammer::run_full_jammer() {
                 }
                 break;
             case 2:
-                // Phase C: Sustained carrier with periodic hard cuts
                 digitalWrite(nTransmitterPin, HIGH);
                 delayMicroseconds(80);
                 digitalWrite(nTransmitterPin, LOW);
@@ -268,7 +264,8 @@ void RFJammer::run_full_jammer() {
             update_display(currentTime - startTime);
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
     }
     digitalWrite(nTransmitterPin, LOW);
 }
@@ -283,7 +280,6 @@ void RFJammer::run_itmt_jammer() {
     for (uint32_t i = 0; i < MAX_SEQUENCE; i++) { sequenceValues[i] = 10 * (i + 1); }
 
     while (sendRF) {
-        // Forward sweep: 10µs → 500µs
         for (uint32_t sequence = 0; sequence < MAX_SEQUENCE && sendRF; sequence++) {
             uint32_t pulseWidth = sequenceValues[sequence];
 
@@ -308,7 +304,6 @@ void RFJammer::run_itmt_jammer() {
             }
         }
 
-        // Reverse sweep: 500µs → 10µs for chirp effect
         for (int sequence = MAX_SEQUENCE - 1; sequence >= 0 && sendRF; sequence--) {
             send_optimized_pulse(sequenceValues[sequence]);
             pulseCount++;
@@ -328,41 +323,36 @@ void RFJammer::run_itmt_jammer() {
             }
         }
 
-        // Random noise burst
         if (sendRF) {
             send_random_pattern(200);
             pulseCount += 200;
         }
 
-        if (millis() - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (millis() - startTime > MAX_JAMMER_RUNTIME) break;
     }
     digitalWrite(nTransmitterPin, LOW);
 }
 
 // ── NOISE STORM: CC1101 PN9 hardware random TX ─────────────────
-// Uses CC1101's internal PN9 pseudo-random generator to transmit
-// continuous modulated noise at maximum bandwidth. Cycles between
-// modulation schemes (ASK→2FSK→MSK) for wideband spectral coverage.
 void RFJammer::run_noise_jammer() {
     if (!isCC1101) return;
 
-    // Switch CC1101 to PN9 random TX mode — maximum aggression
     ELECHOUSE_cc1101.setSidle();
-    ELECHOUSE_cc1101.setPktFormat(2);    // PN9 random TX mode
-    ELECHOUSE_cc1101.setDRate(800);      // Push data rate higher for wider occupied BW
-    ELECHOUSE_cc1101.setModulation(2);   // Start with ASK/OOK
-    ELECHOUSE_cc1101.setDeviation(47.6); // Max deviation for FSK modes
-    ELECHOUSE_cc1101.setRxBW(812);       // Widest RX BW setting (not critical for TX but sets filter)
-    ELECHOUSE_cc1101.setPA(12);          // Maximum TX power
+    ELECHOUSE_cc1101.setPktFormat(2);
+    ELECHOUSE_cc1101.setDRate(800);
+    ELECHOUSE_cc1101.setModulation(2);
+    ELECHOUSE_cc1101.setDeviation(47.6);
+    ELECHOUSE_cc1101.setRxBW(812);
+    ELECHOUSE_cc1101.setPA(12);
     ELECHOUSE_cc1101.SetTx();
 
     uint32_t startTime = millis();
     uint32_t lastDisplayTime = startTime;
 
-    // Update mode badge text for noise mode
     int y = BORDER_PAD_Y + FM * LH + 4;
     int lineH = max(14, tftHeight / 10);
-    y += lineH * 4; // ACTIVE line
+    y += lineH * 4;
     uint16_t accent = getComplementaryColor2(bruceConfig.priColor);
     tft.fillRect(7, y, tftWidth - 14, lineH, bruceConfig.bgColor);
     tft.fillCircle(tftWidth / 2 - 50, y + lineH / 2, 4, accent);
@@ -371,13 +361,12 @@ void RFJammer::run_noise_jammer() {
     tft.drawString("PN9 HW NOISE TX", tftWidth / 2 - 38, y + 2, 1);
 
     uint8_t modCycle = 0;
-    static const uint8_t modSchemes[] = {2, 0, 1}; // ASK, 2FSK, MSK
+    static const uint8_t modSchemes[] = {2, 0, 1};
     static const char *modNames[] = {"ASK/OOK", "2-FSK", "MSK"};
 
     while (sendRF) {
         uint32_t currentTime = millis();
 
-        // Cycle modulation scheme every 3 seconds for spectral diversity
         uint8_t newMod = ((currentTime - startTime) / 3000) % 3;
         if (newMod != modCycle) {
             modCycle = newMod;
@@ -385,7 +374,6 @@ void RFJammer::run_noise_jammer() {
             ELECHOUSE_cc1101.setModulation(modSchemes[modCycle]);
             ELECHOUSE_cc1101.SetTx();
 
-            // Show current modulation on display
             int modY = BORDER_PAD_Y + FM * LH + 4 + max(14, tftHeight / 10) * 4;
             tft.fillRect(7, modY, tftWidth - 14, max(14, tftHeight / 10), bruceConfig.bgColor);
             tft.fillCircle(tftWidth / 2 - 50, modY + max(14, tftHeight / 10) / 2, 4, accent);
@@ -408,46 +396,39 @@ void RFJammer::run_noise_jammer() {
             break;
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
 
-        delay(50); // Low CPU usage since hardware handles TX
+        delay(50);
     }
 
-    // Restore CC1101 to idle
     ELECHOUSE_cc1101.setSidle();
-    ELECHOUSE_cc1101.setPktFormat(3); // Restore async serial mode
+    ELECHOUSE_cc1101.setPktFormat(3);
 }
 
 // ── FREQ SWEEP: Hop around target frequency ─────────────────────
-// Sweeps ±5MHz around the configured frequency in 50kHz steps.
-// Alternates sweep direction each pass for maximum coverage.
-// TX burst at each step creates wideband interference.
 void RFJammer::run_sweep_jammer() {
     if (!isCC1101) return;
 
     float baseFreq = bruceConfigPins.rfFreq;
     float sweepMin = baseFreq - 5.0f;
     float sweepMax = baseFreq + 5.0f;
-    float sweepStep = 0.05f; // 50kHz steps for finer coverage
+    float sweepStep = 0.05f;
     float currentFreq = sweepMin;
     bool sweepForward = true;
 
-    // Maximum CC1101 TX power
     ELECHOUSE_cc1101.setPA(12);
 
     uint32_t startTime = millis();
     uint32_t lastCheckTime = startTime;
     uint32_t lastDisplayTime = startTime;
 
-    // Start TX on first frequency
     ELECHOUSE_cc1101.setMHZ(currentFreq);
     digitalWrite(nTransmitterPin, HIGH);
 
     while (sendRF) {
-        // Sweep frequency
         ELECHOUSE_cc1101.setMHZ(currentFreq);
 
-        // TX burst at each frequency — 40 pulses with tight timing
         for (int burst = 0; burst < 40 && sendRF; burst++) {
             digitalWrite(nTransmitterPin, HIGH);
             delayMicroseconds(30);
@@ -456,7 +437,6 @@ void RFJammer::run_sweep_jammer() {
             pulseCount++;
         }
 
-        // Bidirectional sweep
         if (sweepForward) {
             currentFreq += sweepStep;
             if (currentFreq > sweepMax) {
@@ -486,10 +466,9 @@ void RFJammer::run_sweep_jammer() {
         if (currentTime - lastDisplayTime >= 500) {
             lastDisplayTime = currentTime;
 
-            // Update frequency display on sweep
             int y = BORDER_PAD_Y + FM * LH + 4;
             int lineH = max(14, tftHeight / 10);
-            y += lineH; // Freq line
+            y += lineH;
             tft.fillRect(7, y, tftWidth - 14, lineH, bruceConfig.bgColor);
             tft.setTextSize(FP);
             tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
@@ -500,29 +479,25 @@ void RFJammer::run_sweep_jammer() {
             update_display(currentTime - startTime);
         }
 
-        if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
+        // MODIFIED: removed 30s runtime cutoff — only ESC stops jamming
+        // if (currentTime - startTime > MAX_JAMMER_RUNTIME) break;
     }
 
     digitalWrite(nTransmitterPin, LOW);
-    // Restore original frequency
     ELECHOUSE_cc1101.setMHZ(baseFreq);
 }
 
 void RFJammer::send_optimized_pulse(int width) {
-    // Aggressive HIGH phase: rapid micro-interruptions every 6µs
-    // creates wideband harmonic content around center frequency
     for (uint32_t i = 0; i < (uint32_t)width; i += 6) {
         digitalWrite(nTransmitterPin, HIGH);
         delayMicroseconds(5);
-        // Sub-microsecond glitch every cycle for spectral spread
         digitalWrite(nTransmitterPin, LOW);
         delayMicroseconds(1);
     }
     digitalWrite(nTransmitterPin, HIGH);
-    delayMicroseconds(width / 3); // Extra sustained tail
+    delayMicroseconds(width / 3);
     digitalWrite(nTransmitterPin, LOW);
 
-    // Minimal dead time — maximize duty cycle
     uint32_t lowPeriod = width / 4;
     if (lowPeriod > 0) delayMicroseconds(lowPeriod);
 }
@@ -531,7 +506,6 @@ void RFJammer::send_random_pattern(int numPulses) {
     uint32_t startTime = millis();
 
     for (int i = 0; i < numPulses && sendRF; i++) {
-        // Wider range of pulse widths for maximum spectral diversity
         uint32_t pulseWidth = 1 + (micros() % 60);
 
         digitalWrite(nTransmitterPin, HIGH);
@@ -539,12 +513,11 @@ void RFJammer::send_random_pattern(int numPulses) {
 
         digitalWrite(nTransmitterPin, LOW);
 
-        // Minimal dead time: 1-8µs for near-max duty cycle
         uint32_t spaceWidth = 1 + (micros() % 8);
         delayMicroseconds(spaceWidth);
 
         if (millis() - startTime > 250) {
-            break; // Longer burst window
+            break;
         }
     }
 }
