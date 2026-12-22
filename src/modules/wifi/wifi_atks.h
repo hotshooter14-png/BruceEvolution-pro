@@ -60,4 +60,7 @@ void enhancedDeauthMenu();
 void showTargetSelection();
 std::vector<Host> buildTargetListFromScan();
 
+// UniGeek-style Deauth Monitor (kick count + seconds down)
+void run_deauth_monitor();
+
 #endif
