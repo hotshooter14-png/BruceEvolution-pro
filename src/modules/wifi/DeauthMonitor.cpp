@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
-#include <TFT_eSPI.h>
 #include <freertos/FreeRTOS.h>
 #include <globals.h>
 
