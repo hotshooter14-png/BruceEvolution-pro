@@ -3,7 +3,7 @@
 #include <esp_wifi.h>
 #include <TFT_eSPI.h>
 #include <freertos/FreeRTOS.h>
-#include "core/globals.h"
+#include <globals.h>
 
 // ─────────────────────────────────────────────────────────────
 // AttackMonitor — UniGeek logic (kick count + seconds down)
@@ -890,12 +890,10 @@ void run_deauth_monitor() {
   screen = new DeauthMonitorScreen();
   screen->onInit();
   while (true) {
-    if (check(BtnUp))    { screen->handleInput(0); delay(10); }
-    if (check(BtnDown))  { screen->handleInput(1); delay(10); }
-    if (check(BtnLeft))  { screen->handleInput(2); delay(10); }
-    if (check(BtnRight)) { screen->handleInput(3); delay(10); }
-    if (check(BtnSelect)){ screen->handleInput(4); delay(10); }
-    if (check(BtnBack))  { screen->handleInput(5); delay(10); break; }
+    if (PrevPress) { screen->handleInput(0); delay(10); }
+    if (NextPress) { screen->handleInput(1); delay(10); }
+    if (check(SelPress)) { screen->handleInput(4); delay(10); }
+    if (check(EscPress)) { screen->handleInput(5); delay(10); break; }
     screen->onUpdate();
     delay(10);
   }
