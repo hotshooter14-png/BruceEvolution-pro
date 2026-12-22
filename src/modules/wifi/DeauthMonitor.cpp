@@ -4,6 +4,18 @@
 #include <freertos/FreeRTOS.h>
 #include <globals.h>
 
+// ── SOC Theme Palette (dark navy + cyan glow) ───────────────────────────────
+static constexpr uint16_t SOC_BG        = 0x0108; // deep navy
+static constexpr uint16_t SOC_PANEL     = 0x01A8; // panel navy
+static constexpr uint16_t SOC_BORDER    = 0x041F; // cyan border
+static constexpr uint16_t SOC_CYAN      = 0x07FF; // bright cyan
+static constexpr uint16_t SOC_CYAN_DIM  = 0x04D5;
+static constexpr uint16_t SOC_WHITE     = TFT_WHITE;
+static constexpr uint16_t SOC_MUTED     = 0x8410; // grey-blue
+static constexpr uint16_t SOC_GREEN     = 0x07E0;
+static constexpr uint16_t SOC_AMBER     = 0xFD20;
+static constexpr uint16_t SOC_RED       = 0xF800;
+
 // ─────────────────────────────────────────────────────────────
 // AttackMonitor — UniGeek logic (kick count + seconds down)
 // ─────────────────────────────────────────────────────────────
@@ -69,11 +81,14 @@ private:
   void _commit(Client& c, uint32_t now);
   const char* _stateName(St s) const;
   uint16_t _stateColor(St s) const;
+  uint32_t _silentSec(const Client& c) const;
   uint8_t _metricCount(const Client* arr, int n) const;
   int _snapshotLive(Client* out) const;
   void _drawList(int x, int y, int w, int h);
   void _drawDetails(int x, int y, int w, int h);
   void _drawFooter(int x, int y, int w, int h, int clients, int metricN);
+  void _drawPill(int x, int y, const char* txt, uint16_t col);
+  void _drawRssiBars(int x, int y, int8_t rssi);
 };
 
 AttackMonitor*  AttackMonitor::_self = nullptr;
@@ -229,22 +244,30 @@ void AttackMonitor::_commit(Client& c, uint32_t now) {
 
 const char* AttackMonitor::_stateName(St s) const {
   switch (s) {
-    case ST_CONNECTED: return "Connected";
-    case ST_RECONNECTING: return "Reconnecting";
-    case ST_KICKED: return "Kicked";
-    case ST_DOWN: return "Down";
+    case ST_CONNECTED: return "LIVE";
+    case ST_RECONNECTING: return "RECONN";
+    case ST_KICKED: return "KICKED";
+    case ST_DOWN: return "DOWN";
     default: return "-";
   }
 }
 
 uint16_t AttackMonitor::_stateColor(St s) const {
   switch (s) {
-    case ST_KICKED:
-    case ST_DOWN: return TFT_GREEN;
-    case ST_RECONNECTING: return TFT_YELLOW;
-    case ST_CONNECTED: return TFT_WHITE;
-    default: return TFT_DARKGREY;
+    case ST_KICKED: return SOC_GREEN;
+    case ST_DOWN: return SOC_GREEN;
+    case ST_RECONNECTING: return SOC_AMBER;
+    case ST_CONNECTED: return SOC_CYAN;
+    default: return SOC_MUTED;
   }
+}
+
+uint32_t AttackMonitor::_silentSec(const Client& c) const {
+  uint32_t last = c.tAny;
+  if (c.tData > last) last = c.tData;
+  if (c.tReassoc > last) last = c.tReassoc;
+  if (c.tAssocOk > last) last = c.tAssocOk;
+  return last ? (millis() - last) / 1000 : 0;
 }
 
 uint8_t AttackMonitor::_metricCount(const Client* arr, int n) const {
@@ -323,7 +346,7 @@ void AttackMonitor::draw(int x, int y, int w, int h) {
   const uint32_t now = millis();
   if (!_dirty) {
     if (_view == 1) return;
-    if ((now - _lastDraw) < 400) return;
+    if ((now - _lastDraw) < 350) return;
   }
   _lastDraw = now;
   _dirty = false;
@@ -331,13 +354,55 @@ void AttackMonitor::draw(int x, int y, int w, int h) {
   _drawList(x, y, w, h);
 }
 
+void AttackMonitor::_drawPill(int x, int y, const char* txt, uint16_t col) {
+  tft.setTextSize(1);
+  int tw = tft.textWidth(txt);
+  int pw = tw + 6;
+  tft.fillRoundRect(x - pw, y - 1, pw, 11, 2, col);
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(SOC_BG, col);
+  tft.drawString(txt, x - 3, y);
+  tft.setTextDatum(TL_DATUM);
+}
+
+void AttackMonitor::_drawRssiBars(int x, int y, int8_t rssi) {
+  int bars = 1;
+  if (rssi >= -55) bars = 4;
+  else if (rssi >= -68) bars = 3;
+  else if (rssi >= -80) bars = 2;
+  for (int i = 0; i < 4; ++i) {
+    uint16_t c = (i < bars) ? SOC_CYAN : SOC_MUTED;
+    int bh = 2 + i * 2;
+    tft.fillRect(x + i * 3, y + (8 - bh), 2, bh, c);
+  }
+}
+
 void AttackMonitor::_drawList(int x, int y, int w, int h) {
   const uint8_t viewId = (_view == 1) ? 1 : 0;
-  if (_lastPainted != viewId) { tft.fillRect(x, y, w, h, TFT_BLACK); _lastPainted = viewId; }
+  if (_lastPainted != viewId) {
+    tft.fillRect(x, y, w, h, SOC_BG);
+    tft.drawRect(x, y, w, h, SOC_BORDER);
+    _lastPainted = viewId;
+  }
+
+  // Top SOC-style header strip
+  const int hdrH = 16;
+  tft.fillRect(x + 1, y + 1, w - 2, hdrH, SOC_PANEL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(SOC_CYAN, SOC_PANEL);
+  tft.drawString("DEAUTH MONITOR", x + 4, y + 4);
 
   const bool paused = (_view == 1);
-  const int footerH = 28, rowH = 19, top = y + 2;
-  const int visible = (h - 2 - footerH) / rowH;
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(paused ? SOC_AMBER : SOC_GREEN, SOC_PANEL);
+  tft.drawString(paused ? "|| PAUSED" : "* LIVE", x + w - 4, y + 4);
+  tft.setTextDatum(TL_DATUM);
+
+  const int footerH = 28;
+  const int rowH = 18;
+  const int top = y + hdrH + 4;
+  const int visible = (h - hdrH - 4 - footerH) / rowH;
 
   Client live[MAX_CLIENTS];
   int liveN = paused ? 0 : _snapshotLive(live);
@@ -352,9 +417,8 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
     if (_scroll > maxScroll) _scroll = maxScroll;
     if (_scroll < 0) _scroll = 0;
     const bool hasBar = rows > visible;
-    const int rightEdge = x + w - (hasBar ? 7 : 3);
+    const int rightEdge = x + w - (hasBar ? 6 : 3);
 
-    tft.setTextSize(1);
     int drawn = 0;
     for (int i = 0; i < visible && i + _scroll < rows; ++i) {
       const int pos = i + _scroll;
@@ -362,53 +426,56 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
       const int ci = paused ? _order[pos] : pos;
       const Client& c = paused ? _snap[ci] : live[ci];
       const bool selected = paused && pos == _sel;
-      const uint16_t bg = selected ? bruceConfig.priColor : TFT_BLACK;
 
-      tft.fillRect(x, yy - 2, w - 3, rowH, TFT_BLACK);
-      if (selected) tft.fillRoundRect(x, yy - 2, rightEdge - x, rowH, 3, bg);
+      uint16_t rowBg = selected ? bruceConfig.priColor : SOC_PANEL;
+      tft.fillRect(x + 1, yy - 1, w - 2, rowH - 1, rowBg);
 
-      char mac[20];
+      // RSSI mini-bars
+      _drawRssiBars(x + 3, yy + 4, c.rssi);
+
+      // MAC
+      char mac[18];
       snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
                c.mac[0], c.mac[1], c.mac[2], c.mac[3], c.mac[4], c.mac[5]);
       tft.setTextDatum(TL_DATUM);
-      tft.setTextColor(TFT_WHITE, bg);
-      tft.drawString(mac, x + 3, yy);
+      tft.setTextColor(selected ? SOC_WHITE : SOC_CYAN, rowBg);
+      tft.drawString(mac, x + 17, yy + 4);
 
+      // Status pill + silent seconds
       const St s = paused ? _snapState[ci] : (St)c.stCur;
-      tft.setTextDatum(TR_DATUM);
-      tft.setTextColor(selected ? TFT_WHITE : _stateColor(s), bg);
-      tft.drawString(_stateName(s), rightEdge - 3, yy);
-      tft.setTextDatum(TL_DATUM);
+      char pill[14];
+      if (s == ST_KICKED || s == ST_DOWN) {
+        snprintf(pill, sizeof(pill), "%s %lus", _stateName(s), (unsigned long)_silentSec(c));
+      } else {
+        snprintf(pill, sizeof(pill), "%s", _stateName(s));
+      }
+      _drawPill(rightEdge - 3, yy + 3, pill, _stateColor(s));
       ++drawn;
     }
     if (drawn < visible)
-      tft.fillRect(x, top + drawn * rowH, w - 3, (visible - drawn) * rowH, TFT_BLACK);
+      tft.fillRect(x + 1, top + drawn * rowH, w - 2, (visible - drawn) * rowH, SOC_BG);
 
+    // Scrollbar
     const int trackH = visible * rowH;
-    tft.fillRect(x + w - 3, top, 3, trackH, 0x2104);
     if (rows > visible) {
       int sbH = max(4, trackH * visible / rows);
       if (sbH > trackH) sbH = trackH;
       int sbY = (trackH - sbH) * _scroll / max(1, rows - visible);
-      tft.fillRect(x + w - 3, top + sbY, 3, sbH, bruceConfig.priColor);
+      tft.fillRect(x + w - 3, top + sbY, 2, sbH, SOC_CYAN);
     }
 
     if (rows == 0) {
       tft.setTextDatum(MC_DATUM);
-      tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-      tft.drawString("Listening...", x + w / 2, top + trackH / 2);
+      tft.setTextColor(SOC_MUTED, SOC_BG);
+      tft.drawString("Waiting for clients...", x + w / 2, top + trackH / 2);
       tft.setTextDatum(TL_DATUM);
     }
   }
 
-  int metricN;
+  int metricN = 0;
   if (paused) {
-    int m = 0;
-    for (int i = 0; i < _snapCount; ++i) {
-      const St s = _snapState[i];
-      if (s == ST_KICKED || s == ST_DOWN) ++m;
-    }
-    metricN = m;
+    for (int i = 0; i < _snapCount; ++i)
+      if (_snapState[i] == ST_KICKED || _snapState[i] == ST_DOWN) ++metricN;
   } else {
     metricN = _metricCount(live, rows);
   }
@@ -420,34 +487,42 @@ void AttackMonitor::_drawFooter(int x, int y, int w, int h, int clients, int met
   const int footerH = 28;
   const int footerTop = y + h - footerH;
 
-  tft.fillRect(x, footerTop, w, footerH, TFT_BLACK);
-  tft.drawFastHLine(x, footerTop, w, TFT_DARKGREY);
+  tft.fillRect(x + 1, footerTop, w - 2, footerH - 1, SOC_PANEL);
+  tft.drawFastHLine(x + 1, footerTop, w - 2, SOC_BORDER);
 
-  char data[40];
-  snprintf(data, sizeof(data), "Clients: %u   Kicked: %u",
-           (unsigned)clients, (unsigned)metricN);
+  // KPI line: CLIENTS / KICKED
   tft.setTextSize(1);
-  tft.setTextDatum(MC_DATUM);
-  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
-  tft.drawString(data, x + w / 2, footerTop + 7);
-
-  tft.drawFastHLine(x, footerTop + 14, w, TFT_DARKGREY);
-
-  tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  tft.setTextDatum(BC_DATUM);
-  tft.drawString(paused ? "[Press] Details   [Back] Resume"
-                        : "[Press] Pause Preview",
-                 x + w / 2, y + h - 1);
   tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(SOC_CYAN_DIM, SOC_PANEL);
+  tft.drawString("CLIENTS", x + 4, footerTop + 3);
+  tft.setTextColor(SOC_WHITE, SOC_PANEL);
+  tft.drawString(String(clients).c_str(), x + 4, footerTop + 12);
+
+  tft.setTextDatum(TR_DATUM);
+  tft.setTextColor(SOC_CYAN_DIM, SOC_PANEL);
+  tft.drawString("KICKED", x + w - 4, footerTop + 3);
+  tft.setTextColor(SOC_GREEN, SOC_PANEL);
+  tft.drawString(String(metricN).c_str(), x + w - 4, footerTop + 12);
+  tft.setTextDatum(TL_DATUM);
+
+  // Kick progress bar across footer bottom
+  int barW = w - 8;
+  int fillW = (clients > 0) ? (barW * metricN / clients) : 0;
+  tft.fillRect(x + 4, y + h - 6, barW, 3, SOC_BORDER);
+  if (fillW > 0) tft.fillRect(x + 4, y + h - 6, fillW, 3, SOC_GREEN);
 }
 
 void AttackMonitor::_drawDetails(int x, int y, int w, int h) {
-  if (_lastPainted != 2) { tft.fillRect(x, y, w, h, TFT_BLACK); _lastPainted = 2; }
+  if (_lastPainted != 2) {
+    tft.fillRect(x, y, w, h, SOC_BG);
+    tft.drawRect(x, y, w, h, SOC_BORDER);
+    _lastPainted = 2;
+  }
   if (_snapCount == 0) return;
 
   const Client& c = _snap[_order[_sel]];
   static const char* kLabels[9] = {
-    "MAC", "State", "RSSI", "Kicks", "Reconn", "Assoc OK", "Data", "Last", "Silent"
+    "MAC", "STATE", "RSSI", "KICKS", "RECONN", "ASSOC", "DATA", "LAST", "SILENT"
   };
   String vals[9];
   char mac[18];
@@ -455,42 +530,43 @@ void AttackMonitor::_drawDetails(int x, int y, int w, int h) {
            c.mac[0], c.mac[1], c.mac[2], c.mac[3], c.mac[4], c.mac[5]);
   vals[0] = mac;
   vals[1] = _stateName((St)c.stCur);
-  vals[2] = String((int)c.rssi) + " dBm";
+  vals[2] = String((int)c.rssi) + "dBm";
   vals[3] = String(c.cDeauth);
   vals[4] = String(c.cReassoc);
   vals[5] = String(c.cAssocOk);
   vals[6] = String(c.cData);
-  uint32_t last = c.tAny;
-  if (c.tData > last) last = c.tData;
-  if (c.tReassoc > last) last = c.tReassoc;
-  if (c.tAssocOk > last) last = c.tAssocOk;
-  uint32_t since = last ? (millis() - last) / 1000 : 0;
-  vals[7] = c.tAny ? (String((millis() - c.tAny) / 1000) + "s ago") : "-";
-  vals[8] = String(since) + "s";
+  vals[7] = c.tAny ? (String((millis() - c.tAny) / 1000) + "s") : "-";
+  vals[8] = String(_silentSec(c)) + "s";
+
+  // Header
+  tft.fillRect(x + 1, y + 1, w - 2, 16, SOC_PANEL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(SOC_CYAN, SOC_PANEL);
+  tft.drawString("CLIENT TELEMETRY", x + 4, y + 4);
 
   const int footerH = 14;
   const int rowH = 16;
-  const int listH = h - footerH;
+  const int listH = h - 18 - footerH;
   const int visible = listH / rowH;
 
-  tft.setTextSize(1);
   for (int i = 0; i < 9 && i < visible; ++i) {
-    const int yy = y + 2 + i * rowH;
+    const int yy = y + 19 + i * rowH;
     const bool sel = (i == _detailSel);
-    if (sel) tft.fillRoundRect(x, yy - 1, w, rowH - 1, 2, bruceConfig.priColor);
+    uint16_t bg = sel ? bruceConfig.priColor : SOC_PANEL;
+    tft.fillRect(x + 1, yy, w - 2, rowH - 1, bg);
     tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(sel ? TFT_WHITE : TFT_DARKGREY, TFT_BLACK);
-    tft.drawString(kLabels[i], x + 4, yy);
+    tft.setTextColor(sel ? SOC_WHITE : SOC_CYAN_DIM, bg);
+    tft.drawString(kLabels[i], x + 4, yy + 3);
     tft.setTextDatum(TR_DATUM);
-    tft.setTextColor(sel ? TFT_CYAN : TFT_WHITE, TFT_BLACK);
-    tft.drawString(vals[i].c_str(), x + w - 4, yy);
+    tft.setTextColor(sel ? SOC_WHITE : SOC_CYAN, bg);
+    tft.drawString(vals[i].c_str(), x + w - 4, yy + 3);
   }
 
-  tft.fillRect(x, y + h - footerH, w, footerH, TFT_BLACK);
-  tft.drawFastHLine(x, y + h - footerH, w, TFT_DARKGREY);
+  tft.fillRect(x + 1, y + h - footerH, w - 2, footerH - 1, SOC_PANEL);
   tft.setTextDatum(BC_DATUM);
-  tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  tft.drawString("[Back] Return", x + w / 2, y + h - 1);
+  tft.setTextColor(SOC_MUTED, SOC_PANEL);
+  tft.drawString("[Press] Back", x + w / 2, y + h - 2);
   tft.setTextDatum(TL_DATUM);
 }
 
@@ -504,7 +580,7 @@ public:
   void onRender();
   void onBack();
   void onItemSelected(uint8_t index);
-  void handleInput(int8_t dir); // 0 up, 1 down, 2 left, 3 right, 4 press, 5 back
+  void handleInput(int8_t dir);
 
 private:
   struct MenuItem { const char* label; String value; };
@@ -566,16 +642,16 @@ DeauthMonitorScreen* DeauthMonitorScreen::_scanner = nullptr;
 portMUX_TYPE DeauthMonitorScreen::_lock = portMUX_INITIALIZER_UNLOCKED;
 
 void DeauthMonitorScreen::onInit() {
-  tft.fillScreen(TFT_BLACK);
+  tft.fillScreen(SOC_BG);
   _showMain();
 }
 
 void DeauthMonitorScreen::_showMain() {
   _state = STATE_MAIN;
   _mainSel = 0;
-  _mainItems[0] = {"Access Point", _target.ssid};
-  _mainItems[1] = {"Clients", _selectedClientCount ? String("Custom") : String("All")};
-  _mainItems[2] = {"Start", ""};
+  _mainItems[0] = {"ACCESS POINT", _target.ssid};
+  _mainItems[1] = {"CLIENTS", _selectedClientCount ? String("Custom") : String("All")};
+  _mainItems[2] = {"START ATTACK", ">>"};
   _mainCount = 3;
   onRender();
 }
@@ -638,7 +714,7 @@ void DeauthMonitorScreen::_selectWifi() {
 void DeauthMonitorScreen::_showScanResults() {
   _state = STATE_SELECT_WIFI;
   _scanSel = 0;
-  _scanItems[0] = {"Rescan", ""};
+  _scanItems[0] = {"RESCAN", ">>"};
   for (int i = 0; i < _scanCount; ++i)
     _scanItems[i + 1] = {_scanLabels[i], String(_scanDisplay[i])};
   onRender();
@@ -713,9 +789,9 @@ bool DeauthMonitorScreen::_clientSelected(const uint8_t* mac) const {
 
 void DeauthMonitorScreen::_showClients() {
   _state = STATE_SELECT_CLIENTS;
-  _clientItems[0] = {"Rescan", ""};
+  _clientItems[0] = {"RESCAN", ">>"};
   static String allLabel;
-  allLabel = String("[") + (_selectedClientCount ? " " : "x") + "] All";
+  allLabel = String("[") + (_selectedClientCount ? " " : "x") + "] ALL";
   _clientItems[1] = {allLabel.c_str(), ""};
 
   for (uint8_t i = 0; i < _seenClientCount; ++i) _clientOrder[i] = i;
@@ -817,7 +893,6 @@ void DeauthMonitorScreen::onRender() {
 void DeauthMonitorScreen::onBack() {
   if (_state == STATE_SELECT_WIFI || _state == STATE_SELECT_CLIENTS) _showMain();
   else if (_state == STATE_DEAUTHING) _stopDeauth();
-  else if (_state == STATE_MAIN) { /* exit */ }
 }
 
 void DeauthMonitorScreen::handleInput(int8_t dir) {
@@ -842,60 +917,72 @@ void DeauthMonitorScreen::handleInput(int8_t dir) {
 void DeauthMonitorScreen::_drawMenu(int x, int y, int w, int h,
                                     MenuItem* items, int count,
                                     int selected, int& scrollOffset, const char* hint) {
-  const int itemH = 22, footerH = 16;
-  const int bodyH = h - footerH;
+  const int hdrH = 16, itemH = 22, footerH = 14;
+  const int bodyH = h - hdrH - footerH;
   const int visible = bodyH / itemH;
   if (selected < scrollOffset) scrollOffset = selected;
   if (selected >= scrollOffset + visible) scrollOffset = selected - visible + 1;
   if (scrollOffset < 0) scrollOffset = 0;
 
-  tft.fillRect(x, y, w, h, TFT_BLACK);
+  tft.fillRect(x, y, w, h, SOC_BG);
+  tft.drawRect(x, y, w, h, SOC_BORDER);
+  tft.fillRect(x + 1, y + 1, w - 2, hdrH, SOC_PANEL);
+  tft.setTextSize(1);
+  tft.setTextDatum(TL_DATUM);
+  tft.setTextColor(SOC_CYAN, SOC_PANEL);
+  tft.drawString("DEAUTH MONITOR // SETUP", x + 4, y + 4);
+
+  const int listTop = y + hdrH + 2;
   for (int i = 0; i < visible && i + scrollOffset < count; ++i) {
     int idx = i + scrollOffset;
-    int rowY = y + i * itemH;
+    int rowY = listTop + i * itemH;
     bool sel = (idx == selected);
-    if (sel) tft.fillRoundRect(x + 2, rowY + 2, w - 4, itemH - 4, 3, bruceConfig.priColor);
-    tft.setTextSize(1);
+    uint16_t bg = sel ? bruceConfig.priColor : SOC_PANEL;
+    tft.fillRoundRect(x + 3, rowY + 2, w - 6, itemH - 4, 3, bg);
     tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(sel ? TFT_WHITE : TFT_LIGHTGREY, TFT_BLACK);
-    tft.drawString(items[idx].label ? items[idx].label : "", x + 6, rowY + 6);
+    tft.setTextColor(sel ? SOC_WHITE : SOC_CYAN, bg);
+    tft.drawString(items[idx].label ? items[idx].label : "", x + 8, rowY + 6);
     if (items[idx].value.length() > 0) {
       tft.setTextDatum(TR_DATUM);
-      tft.setTextColor(sel ? TFT_CYAN : TFT_DARKGREY, TFT_BLACK);
-      tft.drawString(items[idx].value.c_str(), x + w - 6, rowY + 6);
+      tft.setTextColor(sel ? TFT_WHITE : SOC_CYAN_DIM, bg);
+      tft.drawString(items[idx].value.c_str(), x + w - 8, rowY + 6);
     }
   }
   if (count > visible) {
     int sbX = x + w - 3, trackH = visible * itemH;
-    tft.fillRect(sbX, y, 3, trackH, 0x2104);
     int sbH = max(8, trackH * visible / count);
     int sbY = (trackH - sbH) * scrollOffset / max(1, count - visible);
-    tft.fillRect(sbX, y + sbY, 3, sbH, bruceConfig.priColor);
+    tft.fillRect(sbX, listTop + sbY, 2, sbH, SOC_CYAN);
   }
-  int footerTop = y + bodyH;
-  tft.drawFastHLine(x, footerTop, w, TFT_DARKGREY);
+  int footerTop = y + h - footerH;
+  tft.fillRect(x + 1, footerTop, w - 2, footerH - 1, SOC_PANEL);
   tft.setTextDatum(BC_DATUM);
-  tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  tft.drawString(hint, x + w / 2, y + h - 1);
+  tft.setTextColor(SOC_MUTED, SOC_PANEL);
+  tft.drawString(hint, x + w / 2, y + h - 2);
   tft.setTextDatum(TL_DATUM);
 }
 
-// ─────────────────────────────────────────────────────────────
-// Public entry
-// ─────────────────────────────────────────────────────────────
 void run_deauth_monitor() {
   static DeauthMonitorScreen* screen = nullptr;
   if (screen) return;
   screen = new DeauthMonitorScreen();
   screen->onInit();
+
+  uint32_t lastNav = 0;
+
   while (true) {
-    if (PrevPress) { screen->handleInput(0); delay(10); }
-    if (NextPress) { screen->handleInput(1); delay(10); }
-    if (check(SelPress)) { screen->handleInput(4); delay(10); }
-    if (check(EscPress)) { screen->handleInput(5); delay(10); break; }
+    const uint32_t now = millis();
+    if (now - lastNav > 180) {
+      if (check(PrevPress)) { lastNav = now; screen->handleInput(0); }
+      else if (check(NextPress)) { lastNav = now; screen->handleInput(1); }
+    }
+    if (check(SelPress)) { screen->handleInput(4); delay(50); }
+    if (check(EscPress)) { screen->handleInput(5); delay(50); break; }
+
     screen->onUpdate();
     delay(10);
   }
+
   delete screen;
   screen = nullptr;
 }
