@@ -5,13 +5,13 @@
 #include <globals.h>
 
 // ── SOC Theme Palette (dark navy + cyan glow) ───────────────────────────────
-static constexpr uint16_t SOC_BG        = 0x0108; // deep navy
-static constexpr uint16_t SOC_PANEL     = 0x01A8; // panel navy
-static constexpr uint16_t SOC_BORDER    = 0x041F; // cyan border
-static constexpr uint16_t SOC_CYAN      = 0x07FF; // bright cyan
+static constexpr uint16_t SOC_BG        = 0x0108;
+static constexpr uint16_t SOC_PANEL     = 0x01A8;
+static constexpr uint16_t SOC_BORDER    = 0x041F;
+static constexpr uint16_t SOC_CYAN      = 0x07FF;
 static constexpr uint16_t SOC_CYAN_DIM  = 0x04D5;
 static constexpr uint16_t SOC_WHITE     = TFT_WHITE;
-static constexpr uint16_t SOC_MUTED     = 0x8410; // grey-blue
+static constexpr uint16_t SOC_MUTED     = 0x8410;
 static constexpr uint16_t SOC_GREEN     = 0x07E0;
 static constexpr uint16_t SOC_AMBER     = 0xFD20;
 static constexpr uint16_t SOC_RED       = 0xF800;
@@ -254,7 +254,7 @@ const char* AttackMonitor::_stateName(St s) const {
 
 uint16_t AttackMonitor::_stateColor(St s) const {
   switch (s) {
-    case ST_KICKED: return SOC_GREEN;
+    case ST_KICKED:
     case ST_DOWN: return SOC_GREEN;
     case ST_RECONNECTING: return SOC_AMBER;
     case ST_CONNECTED: return SOC_CYAN;
@@ -385,7 +385,6 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
     _lastPainted = viewId;
   }
 
-  // Top SOC-style header strip
   const int hdrH = 16;
   tft.fillRect(x + 1, y + 1, w - 2, hdrH, SOC_PANEL);
   tft.setTextSize(1);
@@ -430,10 +429,8 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
       uint16_t rowBg = selected ? bruceConfig.priColor : SOC_PANEL;
       tft.fillRect(x + 1, yy - 1, w - 2, rowH - 1, rowBg);
 
-      // RSSI mini-bars
       _drawRssiBars(x + 3, yy + 4, c.rssi);
 
-      // MAC
       char mac[18];
       snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
                c.mac[0], c.mac[1], c.mac[2], c.mac[3], c.mac[4], c.mac[5]);
@@ -441,7 +438,6 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
       tft.setTextColor(selected ? SOC_WHITE : SOC_CYAN, rowBg);
       tft.drawString(mac, x + 17, yy + 4);
 
-      // Status pill + silent seconds
       const St s = paused ? _snapState[ci] : (St)c.stCur;
       char pill[14];
       if (s == ST_KICKED || s == ST_DOWN) {
@@ -455,7 +451,6 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
     if (drawn < visible)
       tft.fillRect(x + 1, top + drawn * rowH, w - 2, (visible - drawn) * rowH, SOC_BG);
 
-    // Scrollbar
     const int trackH = visible * rowH;
     if (rows > visible) {
       int sbH = max(4, trackH * visible / rows);
@@ -483,14 +478,12 @@ void AttackMonitor::_drawList(int x, int y, int w, int h) {
 }
 
 void AttackMonitor::_drawFooter(int x, int y, int w, int h, int clients, int metricN) {
-  const bool paused = (_view == 1);
   const int footerH = 28;
   const int footerTop = y + h - footerH;
 
   tft.fillRect(x + 1, footerTop, w - 2, footerH - 1, SOC_PANEL);
   tft.drawFastHLine(x + 1, footerTop, w - 2, SOC_BORDER);
 
-  // KPI line: CLIENTS / KICKED
   tft.setTextSize(1);
   tft.setTextDatum(TL_DATUM);
   tft.setTextColor(SOC_CYAN_DIM, SOC_PANEL);
@@ -505,7 +498,6 @@ void AttackMonitor::_drawFooter(int x, int y, int w, int h, int clients, int met
   tft.drawString(String(metricN).c_str(), x + w - 4, footerTop + 12);
   tft.setTextDatum(TL_DATUM);
 
-  // Kick progress bar across footer bottom
   int barW = w - 8;
   int fillW = (clients > 0) ? (barW * metricN / clients) : 0;
   tft.fillRect(x + 4, y + h - 6, barW, 3, SOC_BORDER);
@@ -538,7 +530,6 @@ void AttackMonitor::_drawDetails(int x, int y, int w, int h) {
   vals[7] = c.tAny ? (String((millis() - c.tAny) / 1000) + "s") : "-";
   vals[8] = String(_silentSec(c)) + "s";
 
-  // Header
   tft.fillRect(x + 1, y + 1, w - 2, 16, SOC_PANEL);
   tft.setTextSize(1);
   tft.setTextDatum(TL_DATUM);
@@ -571,7 +562,7 @@ void AttackMonitor::_drawDetails(int x, int y, int w, int h) {
 }
 
 // ─────────────────────────────────────────────────────────────
-// DeauthMonitorScreen — menu + scan + start + run
+// DeauthMonitorScreen — UniGeek scan colorization + menus
 // ─────────────────────────────────────────────────────────────
 class DeauthMonitorScreen {
 public:
@@ -583,7 +574,13 @@ public:
   void handleInput(int8_t dir);
 
 private:
-  struct MenuItem { const char* label; String value; };
+  struct MenuItem {
+    const char* label;
+    String value;
+    int16_t rssi = 0;
+    bool hasRssi = false;
+    bool attackable = true; // false -> red (WPA3/PMF or bad channel)
+  };
   struct Target { String ssid = "-"; uint8_t bssid[6] = {0,0,0,0,0,0}; int channel = 1; };
 
   enum State { STATE_MAIN, STATE_SELECT_WIFI, STATE_SELECT_CLIENTS, STATE_DEAUTHING };
@@ -607,6 +604,7 @@ private:
   char _scanDisplay[20][24];
   uint8_t _scanChannels[20];
   int16_t _scanRssi[20];
+  bool _scanAttackable[20];
 
   static constexpr int MAX_SELECTED_CLIENTS = 4;
   static constexpr int MAX_SEEN_CLIENTS = 20;
@@ -633,6 +631,28 @@ private:
                  int selected, int& scrollOffset, const char* hint);
   bool _clientSelected(const uint8_t* mac) const;
 
+  static uint16_t _rssiColor(int16_t rssi) {
+    if (rssi >= -60) return SOC_GREEN;
+    if (rssi >= -75) return SOC_AMBER;
+    return SOC_RED;
+  }
+
+  static bool _isAttackableAuth(wifi_auth_mode_t mode) {
+    switch (mode) {
+      case WIFI_AUTH_OPEN:
+      case WIFI_AUTH_WEP:
+      case WIFI_AUTH_WPA_PSK:
+      case WIFI_AUTH_WPA2_PSK:
+      case WIFI_AUTH_WPA_WPA2_PSK:
+        return true;
+      case WIFI_AUTH_WPA3_PSK:
+      case WIFI_AUTH_WPA2_WPA3_PSK:
+      case WIFI_AUTH_WPA2_ENTERPRISE:
+      default:
+        return false; // WPA3/PMF blocks classic deauth -> Red
+    }
+  }
+
   static DeauthMonitorScreen* _scanner;
   static portMUX_TYPE _lock;
   static void _clientCb(void* buf, wifi_promiscuous_pkt_type_t type);
@@ -649,9 +669,9 @@ void DeauthMonitorScreen::onInit() {
 void DeauthMonitorScreen::_showMain() {
   _state = STATE_MAIN;
   _mainSel = 0;
-  _mainItems[0] = {"ACCESS POINT", _target.ssid};
-  _mainItems[1] = {"CLIENTS", _selectedClientCount ? String("Custom") : String("All")};
-  _mainItems[2] = {"START ATTACK", ">>"};
+  _mainItems[0] = {"ACCESS POINT", _target.ssid, 0, false, true};
+  _mainItems[1] = {"CLIENTS", _selectedClientCount ? String("Custom") : String("All"), 0, false, true};
+  _mainItems[2] = {"START ATTACK", ">>", 0, false, true};
   _mainCount = 3;
   onRender();
 }
@@ -701,11 +721,14 @@ void DeauthMonitorScreen::_selectWifi() {
   _scanCount = total > 20 ? 20 : (total > 0 ? total : 0);
   for (int i = 0; i < _scanCount; ++i) {
     snprintf(_scanLabels[i], sizeof(_scanLabels[i]), "%s", WiFi.SSID(i).c_str());
-    _scanChannels[i] = (uint8_t)WiFi.channel(i);
+    uint8_t ch = (uint8_t)WiFi.channel(i);
+    _scanChannels[i] = ch;
     snprintf(_scanValues[i], sizeof(_scanValues[i]), "%s", WiFi.BSSIDstr(i).c_str());
     snprintf(_scanDisplay[i], sizeof(_scanDisplay[i]), "%s CH%u",
-             _scanValues[i], (unsigned)_scanChannels[i]);
+             _scanValues[i], (unsigned)ch);
     _scanRssi[i] = (int16_t)WiFi.RSSI(i);
+    wifi_auth_mode_t auth = (wifi_auth_mode_t)WiFi.encryptionType(i);
+    _scanAttackable[i] = _isAttackableAuth(auth) && (ch >= 1 && ch <= 13);
   }
   WiFi.scanDelete();
   _showScanResults();
@@ -714,9 +737,11 @@ void DeauthMonitorScreen::_selectWifi() {
 void DeauthMonitorScreen::_showScanResults() {
   _state = STATE_SELECT_WIFI;
   _scanSel = 0;
-  _scanItems[0] = {"RESCAN", ">>"};
-  for (int i = 0; i < _scanCount; ++i)
-    _scanItems[i + 1] = {_scanLabels[i], String(_scanDisplay[i])};
+  _scanItems[0] = {"RESCAN", ">>", 0, false, true};
+  for (int i = 0; i < _scanCount; ++i) {
+    _scanItems[i + 1] = {_scanLabels[i], String(_scanDisplay[i]),
+                         _scanRssi[i], true, _scanAttackable[i]};
+  }
   onRender();
 }
 
@@ -789,10 +814,10 @@ bool DeauthMonitorScreen::_clientSelected(const uint8_t* mac) const {
 
 void DeauthMonitorScreen::_showClients() {
   _state = STATE_SELECT_CLIENTS;
-  _clientItems[0] = {"RESCAN", ">>"};
+  _clientItems[0] = {"RESCAN", ">>", 0, false, true};
   static String allLabel;
   allLabel = String("[") + (_selectedClientCount ? " " : "x") + "] ALL";
-  _clientItems[1] = {allLabel.c_str(), ""};
+  _clientItems[1] = {allLabel.c_str(), "", 0, false, true};
 
   for (uint8_t i = 0; i < _seenClientCount; ++i) _clientOrder[i] = i;
   for (uint8_t i = 1; i < _seenClientCount; ++i) {
@@ -808,7 +833,7 @@ void DeauthMonitorScreen::_showClients() {
     auto& e = _seenClients[_clientOrder[i]];
     snprintf(labels[i + 2], sizeof(labels[i + 2]), "[%c] %s",
              _clientSelected(e.mac) ? 'x' : ' ', e.macStr);
-    _clientItems[i + 2] = {labels[i + 2], ""};
+    _clientItems[i + 2] = {labels[i + 2], "", e.rssi, true, true};
   }
   _clientCount = _seenClientCount + 2;
   onRender();
@@ -938,9 +963,19 @@ void DeauthMonitorScreen::_drawMenu(int x, int y, int w, int h,
     int rowY = listTop + i * itemH;
     bool sel = (idx == selected);
     uint16_t bg = sel ? bruceConfig.priColor : SOC_PANEL;
+
     tft.fillRoundRect(x + 3, rowY + 2, w - 6, itemH - 4, 3, bg);
+
+    // UniGeek-style color:
+    // If attackable -> RSSI color (green/yellow/red based on signal);
+    // If NOT attackable (WPA3/PMF/bad ch) -> force RED.
+    uint16_t fg = SOC_CYAN;
+    if (items[idx].hasRssi) {
+      fg = items[idx].attackable ? _rssiColor(items[idx].rssi) : SOC_RED;
+    }
+
     tft.setTextDatum(TL_DATUM);
-    tft.setTextColor(sel ? SOC_WHITE : SOC_CYAN, bg);
+    tft.setTextColor(sel ? SOC_WHITE : fg, bg);
     tft.drawString(items[idx].label ? items[idx].label : "", x + 8, rowY + 6);
     if (items[idx].value.length() > 0) {
       tft.setTextDatum(TR_DATUM);
