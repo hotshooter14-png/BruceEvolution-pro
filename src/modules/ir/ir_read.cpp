@@ -560,7 +560,7 @@ void IrRead::emulate_signal() {
             {"56 kHz", [&]() { _raw_frequency = 56000; }},
             {"Cancel", [&]() { cancelled = true; }},
         };
-        loopOptions(options);
+        if (loopOptions(options) < 0) cancelled = true;
         options.clear();
         if (cancelled) return;
 
