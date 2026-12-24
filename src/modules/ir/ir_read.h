@@ -27,6 +27,7 @@ private:
     bool raw = false;
     // Default carrier for StickS3 RMT captures; selectable before each RAW replay.
     uint16_t _raw_frequency = IR_FREQUENCY;
+    bool _raw_frequency_confirmed = false;
 
     void cls();
     void display_banner();
