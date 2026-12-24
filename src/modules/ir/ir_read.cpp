@@ -25,7 +25,10 @@
 // StickS3's onboard IR receiver (GPIO42) must use the ESP32-S3 RMT RX
 // peripheral. IRremoteESP8266's GPIO interrupt receiver cannot capture it.
 static rmt_channel_handle_t sticks3IrRxChannel = nullptr;
-static rmt_symbol_word_t sticks3IrRxSymbols[128];
+// Keep a larger capture buffer for long IR frames (notably air-conditioner remotes).
+// The RMT channel still uses 128-symbol hardware memory blocks; the driver fills
+// this receive buffer across blocks where supported by the ESP32-S3 RMT driver.
+static rmt_symbol_word_t sticks3IrRxSymbols[512];
 static volatile bool sticks3IrRxDone = false;
 static volatile size_t sticks3IrRxSymbolCount = 0;
 static bool sticks3IrRxEnabled = false;
