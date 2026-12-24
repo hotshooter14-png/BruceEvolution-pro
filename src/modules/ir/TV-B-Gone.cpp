@@ -92,15 +92,11 @@ uint8_t region;
 
 // Microsecond delay using NOPs - keeps timing tight without blocking RTOS
 void delay_ten_us(uint16_t us) {
-    uint8_t timer;
-    while (us != 0) {
-        for (timer = 0; timer <= DELAY_CNT; timer++) {
-            NOPP;
-            NOPP;
-        }
-        NOPP;
-        us--;
-    }
+    // The original NOP loop was calibrated for an 8/16 MHz AVR.
+    // On the ESP32-S3 it runs far too quickly and shortens the
+    // inter-code gaps used by TV-B-Gone. Arduino's implementation
+    // uses the platform's microsecond delay primitive.
+    if (us > 0) delayMicroseconds(static_cast<uint32_t>(us) * 10U);
 }
 
 void quickflashLED(void) {
