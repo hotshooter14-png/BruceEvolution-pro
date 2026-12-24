@@ -484,6 +484,8 @@ void IrRead::read_signal() {
     if (_read_signal || !sticks3IrRxReady || !sticks3IrRxDone) return;
     sticks3IrRxDone = false;
     _captured_raw_signal = sticks3IrRxTakeRaw();
+    _raw_frequency = IR_FREQUENCY;
+    _raw_frequency_confirmed = false;
     sticks3IrRxStop(); // Disarm while the captured signal is displayed.
     if (_captured_raw_signal.isEmpty()) {
         sticks3IrRxBegin();
@@ -491,22 +493,14 @@ void IrRead::read_signal() {
     }
     _read_signal = true;
 
-    // Decode NEC/NEC-extended when its complete timing pattern matches.
-    // All other protocols retain the untouched raw waveform for replay.
-    const bool decoded = sticks3IrRxTryDecode(&results);
-    raw = !decoded;
+    // Keep the complete RMT timing capture as RAW on StickS3. The RX
+    // peripheral measures mark/space durations, not the remote's carrier.
+    // RAW replay is therefore required for testing selectable TX carriers.
+    raw = true;
 
     display_banner();
-    if (!raw) {
-        String proto = getParsedProtocolName(results);
-        padprintln("Protocol: " + (proto.length() ? proto : "UNKNOWN"));
-        padprintln("Bits: " + String(results.bits));
-        padprintln("Address: " + uint32ToString(results.address));
-        padprintln("Command: " + uint32ToString(necCommandWithInverse(results.command)));
-    } else {
-        padprintln("Protocol: RAW (RMT)");
-        padprintln("Symbols: " + String(sticks3IrRxSymbolCount));
-    }
+    padprintln("Protocol: RAW (RMT)");
+    padprintln("Symbols: " + String(sticks3IrRxSymbolCount));
     padprint("RAW Data Captured:");
     tft.println(_captured_raw_signal.substring(0, 45) +
                 (_captured_raw_signal.length() > 45 ? "..." : ""));
@@ -541,6 +535,8 @@ void IrRead::discard_signal() {
     if (!_read_signal) return;
     _emulate_mode = false;
     _captured_raw_signal = "";
+    _raw_frequency = IR_FREQUENCY;
+    _raw_frequency_confirmed = false;
 #if defined(ARDUINO_M5STICK_S3)
     sticks3IrRxBegin();
 #else
@@ -551,43 +547,93 @@ void IrRead::discard_signal() {
 
 void IrRead::emulate_signal() {
     IRCode code;
-    if (raw) {
-        bool cancelled = false;
-        options = {
-            {"36 kHz", [&]() { _raw_frequency = 36000; }},
-            {"38 kHz", [&]() { _raw_frequency = 38000; }},
-            {"40 kHz", [&]() { _raw_frequency = 40000; }},
-            {"56 kHz", [&]() { _raw_frequency = 56000; }},
-            {"Cancel", [&]() { cancelled = true; }},
-        };
-        if (loopOptions(options) < 0) cancelled = true;
-        options.clear();
-        if (cancelled) return;
+    code.type = "raw";
+    code.data = _captured_raw_signal;
 
-        code.type = "raw";
+#if defined(ARDUINO_M5STICK_S3)
+    // A confirmed frequency is reused for subsequent presses of Replay.
+    // Until the user confirms one, test each common carrier once.
+    if (_raw_frequency_confirmed) {
         code.frequency = _raw_frequency;
-        code.data = _captured_raw_signal;
-    } else {
-        code.type = "parsed";
-        code.protocol = getParsedProtocolName(results);
-        code.address = uint32ToString(results.address);
-        code.command = (results.decode_type == decode_type_t::NEC)
-            ? uint32ToString(necCommandWithInverse(results.command))
-            : uint32ToString(results.command);
-        code.bits = results.bits;
-        code.data = resultToHexidecimal(&results);
-        if (code.protocol == "") {
-            code.type = "raw";
-            code.frequency = _raw_frequency;
-            code.data = _captured_raw_signal;
-        }
-    }
-    sendIRCommand(&code);
-    if (code.type == "parsed" &&
-        (code.protocol == "RC5" || code.protocol == "RC5X" || code.protocol == "RC6")) {
-        delay(35);
+        display_banner();
+        padprintln("Saved carrier: " + String(_raw_frequency / 1000) + " kHz");
+        padprintln("Sending captured signal...");
         sendIRCommand(&code);
+        display_banner();
+        padprintln("Signal sent at " + String(_raw_frequency / 1000) + " kHz");
+        display_btn_options();
+        _emulate_mode = true;
+        return;
     }
+
+    const uint16_t testFrequencies[] = {36000, 38000, 40000, 56000};
+    const size_t frequencyCount = sizeof(testFrequencies) / sizeof(testFrequencies[0]);
+    bool cancelled = false;
+
+    for (size_t i = 0; i < frequencyCount; ++i) {
+        code.frequency = testFrequencies[i];
+        display_banner();
+        padprintln("AUTO FREQUENCY TEST");
+        padprintln("Test " + String(i + 1) + " of " + String(frequencyCount));
+        padprintln("Carrier: " + String(code.frequency / 1000) + " kHz");
+        padprintln("Sending captured signal...");
+        sendIRCommand(&code);
+
+        // Leave time to observe the device response before the next carrier.
+        // Check ESC during the pause so the sweep can be stopped.
+        if (i + 1 < frequencyCount) {
+            for (uint8_t tick = 0; tick < 40; ++tick) {
+                if (check(EscPress)) {
+                    cancelled = true;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(50));
+            }
+        }
+        if (cancelled) break;
+    }
+
+    if (cancelled) {
+        options.clear();
+        _emulate_mode = true;
+        display_banner();
+        padprintln("Frequency test cancelled");
+        display_btn_options();
+        return;
+    }
+
+    uint16_t confirmedFrequency = 0;
+    options = {
+        {"36 kHz worked", [&]() { confirmedFrequency = 36000; }},
+        {"38 kHz worked", [&]() { confirmedFrequency = 38000; }},
+        {"40 kHz worked", [&]() { confirmedFrequency = 40000; }},
+        {"56 kHz worked", [&]() { confirmedFrequency = 56000; }},
+        {"None worked / retry", [&]() { confirmedFrequency = 0; }},
+    };
+    loopOptions(options);
+    options.clear();
+
+    if (confirmedFrequency != 0) {
+        _raw_frequency = confirmedFrequency;
+        _raw_frequency_confirmed = true;
+        display_banner();
+        padprintln("Carrier confirmed:");
+        padprintln(String(_raw_frequency / 1000) + " kHz");
+        padprintln("Saved for this capture");
+    } else {
+        _raw_frequency_confirmed = false;
+        display_banner();
+        padprintln("No carrier saved");
+        padprintln("Press OK to test again");
+    }
+    display_btn_options();
+    _emulate_mode = true;
+    return;
+#else
+    code.frequency = _raw_frequency;
+    sendIRCommand(&code);
+#endif
+
     _emulate_mode = true;
     display_banner();
     tft.setTextSize(FP);
