@@ -569,6 +569,10 @@ void IrRead::emulate_signal() {
     const uint16_t testFrequencies[] = {36000, 38000, 40000, 56000};
     const size_t frequencyCount = sizeof(testFrequencies) / sizeof(testFrequencies[0]);
     bool cancelled = false;
+    // Each carrier test must send exactly one frame. Respecting configured
+    // repeats here could make volume/channel commands execute several times.
+    const auto savedIrTxRepeats = bruceConfigPins.irTxRepeats;
+    bruceConfigPins.irTxRepeats = 0;
 
     for (size_t i = 0; i < frequencyCount; ++i) {
         code.frequency = testFrequencies[i];
@@ -592,6 +596,7 @@ void IrRead::emulate_signal() {
         }
         if (cancelled) break;
     }
+    bruceConfigPins.irTxRepeats = savedIrTxRepeats;
 
     if (cancelled) {
         options.clear();
