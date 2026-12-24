@@ -552,8 +552,20 @@ void IrRead::discard_signal() {
 void IrRead::emulate_signal() {
     IRCode code;
     if (raw) {
+        bool cancelled = false;
+        options = {
+            {"36 kHz", [&]() { _raw_frequency = 36000; }},
+            {"38 kHz", [&]() { _raw_frequency = 38000; }},
+            {"40 kHz", [&]() { _raw_frequency = 40000; }},
+            {"56 kHz", [&]() { _raw_frequency = 56000; }},
+            {"Cancel", [&]() { cancelled = true; }},
+        };
+        loopOptions(options);
+        options.clear();
+        if (cancelled) return;
+
         code.type = "raw";
-        code.frequency = IR_FREQUENCY;
+        code.frequency = _raw_frequency;
         code.data = _captured_raw_signal;
     } else {
         code.type = "parsed";
@@ -566,7 +578,7 @@ void IrRead::emulate_signal() {
         code.data = resultToHexidecimal(&results);
         if (code.protocol == "") {
             code.type = "raw";
-            code.frequency = IR_FREQUENCY;
+            code.frequency = _raw_frequency;
             code.data = _captured_raw_signal;
         }
     }
@@ -630,7 +642,7 @@ void IrRead::append_to_file_str(const String &btn_name) {
 
     if (raw) {
         strDeviceContent += "type: raw\n";
-        strDeviceContent += "frequency: " + String(IR_FREQUENCY) + "\n";
+        strDeviceContent += "frequency: " + String(_raw_frequency) + "\n";
         strDeviceContent += "duty_cycle: " + String(DUTY_CYCLE) + "\n";
         strDeviceContent += "data: " + _captured_raw_signal + "\n";
     } else {
