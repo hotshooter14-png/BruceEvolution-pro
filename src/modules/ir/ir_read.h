@@ -25,6 +25,8 @@ private:
     String strDeviceContent = "";
     bool headless = false;
     bool raw = false;
+    // Default carrier for StickS3 RMT captures; selectable before each RAW replay.
+    uint16_t _raw_frequency = IR_FREQUENCY;
 
     void cls();
     void display_banner();
