@@ -28,7 +28,7 @@ static rmt_channel_handle_t sticks3IrRxChannel = nullptr;
 // Keep a larger capture buffer for long IR frames (notably air-conditioner remotes).
 // The RMT channel still uses 128-symbol hardware memory blocks; the driver fills
 // this receive buffer across blocks where supported by the ESP32-S3 RMT driver.
-static rmt_symbol_word_t sticks3IrRxSymbols[512];
+static rmt_symbol_word_t sticks3IrRxSymbols[1024];
 static volatile bool sticks3IrRxDone = false;
 static volatile size_t sticks3IrRxSymbolCount = 0;
 static bool sticks3IrRxEnabled = false;
@@ -88,7 +88,7 @@ static bool sticks3IrRxBegin() {
     sticks3IrRxSymbolCount = 0;
     rmt_receive_config_t receiveConfig = {};
     receiveConfig.signal_range_min_ns = 1000;
-    receiveConfig.signal_range_max_ns = 20000000;
+    receiveConfig.signal_range_max_ns = 100000000; // Allow longer inter-frame spaces used by some AC remotes.
 
     esp_err_t err = rmt_receive(
         sticks3IrRxChannel,
