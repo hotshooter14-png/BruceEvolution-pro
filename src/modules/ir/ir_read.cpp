@@ -96,7 +96,7 @@ static bool sticks3IrRxBegin() {
     sticks3IrRxSymbolCount = 0;
     rmt_receive_config_t receiveConfig = {};
     receiveConfig.signal_range_min_ns = 1000;
-    receiveConfig.signal_range_max_ns = 100000000; // Allow longer inter-frame spaces used by some AC remotes.
+    receiveConfig.signal_range_max_ns = 30000000; // 30 ms fits the ESP32-S3 RMT idle threshold at 1 MHz (max 32767 ticks).
 
     esp_err_t err = rmt_receive(
         sticks3IrRxChannel,
