@@ -56,7 +56,10 @@ static bool sticks3IrRxBegin() {
         channelConfig.gpio_num = GPIO_NUM_42;
         channelConfig.clk_src = RMT_CLK_SRC_DEFAULT;
         channelConfig.resolution_hz = 1000000; // 1 tick = 1 microsecond
-        channelConfig.mem_block_symbols = 128;
+        // ESP32-S3 supports RMT RX DMA. The large capture buffer must use DMA;
+        // without DMA, mem_block_symbols must map to whole 48-symbol HW blocks.
+        channelConfig.mem_block_symbols = 1024;
+        channelConfig.flags.with_dma = true;
 
         esp_err_t err = rmt_new_rx_channel(&channelConfig, &sticks3IrRxChannel);
         if (err != ESP_OK) {
