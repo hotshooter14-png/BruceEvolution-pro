@@ -33,6 +33,7 @@ static volatile bool sticks3IrRxDone = false;
 static volatile size_t sticks3IrRxSymbolCount = 0;
 static bool sticks3IrRxEnabled = false;
 static bool sticks3IrRxReady = false;
+static String sticks3IrRxLastError = "not started";
 
 static bool sticks3IrRxCallback(
     rmt_channel_handle_t,
@@ -50,6 +51,7 @@ static bool sticks3IrRxBegin() {
     sticks3IrRxReady = false;
     sticks3IrRxDone = false;
     sticks3IrRxSymbolCount = 0;
+    sticks3IrRxLastError = "starting";
 
     if (sticks3IrRxChannel == nullptr) {
         rmt_rx_channel_config_t channelConfig = {};
@@ -63,7 +65,8 @@ static bool sticks3IrRxBegin() {
 
         esp_err_t err = rmt_new_rx_channel(&channelConfig, &sticks3IrRxChannel);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX create failed: %s\n", esp_err_to_name(err));
+            sticks3IrRxLastError = String("create: ") + esp_err_to_name(err);
+            Serial.printf("StickS3 RMT RX %s\n", sticks3IrRxLastError.c_str());
             return false;
         }
 
@@ -71,7 +74,8 @@ static bool sticks3IrRxBegin() {
         callbacks.on_recv_done = sticks3IrRxCallback;
         err = rmt_rx_register_event_callbacks(sticks3IrRxChannel, &callbacks, nullptr);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX callback setup failed: %s\n", esp_err_to_name(err));
+            sticks3IrRxLastError = String("callback: ") + esp_err_to_name(err);
+            Serial.printf("StickS3 RMT RX %s\n", sticks3IrRxLastError.c_str());
             rmt_del_channel(sticks3IrRxChannel);
             sticks3IrRxChannel = nullptr;
             return false;
@@ -81,7 +85,8 @@ static bool sticks3IrRxBegin() {
     if (!sticks3IrRxEnabled) {
         esp_err_t err = rmt_enable(sticks3IrRxChannel);
         if (err != ESP_OK) {
-            Serial.printf("StickS3 RMT RX enable failed: %s\n", esp_err_to_name(err));
+            sticks3IrRxLastError = String("enable: ") + esp_err_to_name(err);
+            Serial.printf("StickS3 RMT RX %s\n", sticks3IrRxLastError.c_str());
             return false;
         }
         sticks3IrRxEnabled = true;
@@ -100,10 +105,12 @@ static bool sticks3IrRxBegin() {
         &receiveConfig
     );
     if (err != ESP_OK) {
-        Serial.printf("StickS3 RMT RX start failed: %s\n", esp_err_to_name(err));
+        sticks3IrRxLastError = String("receive: ") + esp_err_to_name(err);
+        Serial.printf("StickS3 RMT RX %s\n", sticks3IrRxLastError.c_str());
         return false;
     }
     sticks3IrRxReady = true;
+    sticks3IrRxLastError = "OK";
     return true;
 }
 
@@ -280,7 +287,7 @@ void IrRead::setup() {
     // RMT configures the StickS3 onboard IR RX pin directly.
     if (!sticks3IrRxBegin()) {
         M5.Speaker.begin();
-        displayError("StickS3 RMT IR RX init failed", true);
+        displayError(String("StickS3 RMT RX: ") + sticks3IrRxLastError, true);
         returnToMenu = true;
         return;
     }
