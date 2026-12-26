@@ -4,6 +4,7 @@
 #include "core/bus_HAL.h"
 #include "core/powerSave.h"
 #include "core/utils.h"
+#include "modules/ir/ir_utils.h"
 #include <M5Unified.h>
 #include <interface.h>
 
@@ -113,10 +114,15 @@ void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
 ** Description:   Delivers the battery value from 1-100
 ***************************************************************************************/
 int getBattery() {
+    static int cachedLevel = 0;
+    static bool hasCachedLevel = false;
+    if (isIrRxActive() && hasCachedLevel) return cachedLevel;
     lockSysI2CBus();
     int level = M5.Power.getBatteryLevel();
     unlockSysI2CBus();
-    return (level < 0) ? 0 : (level >= 100) ? 100 : level;
+    cachedLevel = (level < 0) ? 0 : (level >= 100) ? 100 : level;
+    hasCachedLevel = true;
+    return cachedLevel;
 }
 
 /*********************************************************************
@@ -145,15 +151,22 @@ void checkReboot() {}
 
 bool isCharging() {
     static bool extDisabledOnCharge = false;
+    static bool cachedCharging = false;
+    static bool hasCachedCharging = false;
+    if (isIrRxActive() && hasCachedCharging) return cachedCharging;
     lockSysI2CBus();
     bool charging = M5.Power.isCharging();
-    if (charging && !extDisabledOnCharge) {
-        extDisabledOnCharge = true;
-        M5.Power.setExtOutput(false);
-    } else if (!charging) {
-        extDisabledOnCharge = false;
+    if (!isIrExtPowerActive()) {
+        if (charging && !extDisabledOnCharge) {
+            extDisabledOnCharge = true;
+            M5.Power.setExtOutput(false);
+        } else if (!charging) {
+            extDisabledOnCharge = false;
+        }
     }
     unlockSysI2CBus();
+    cachedCharging = charging;
+    hasCachedCharging = true;
     return charging;
 }
 
