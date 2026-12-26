@@ -116,7 +116,7 @@ void _setBrightness(uint8_t brightval) { hal_bright_set(TFT_BL, brightval); }
 int getBattery() {
     static int cachedLevel = 0;
     static bool hasCachedLevel = false;
-    if (isIrRxActive() && hasCachedLevel) return cachedLevel;
+    if (isIrRxActive()) return hasCachedLevel ? cachedLevel : 0;
     lockSysI2CBus();
     int level = M5.Power.getBatteryLevel();
     unlockSysI2CBus();
@@ -153,7 +153,7 @@ bool isCharging() {
     static bool extDisabledOnCharge = false;
     static bool cachedCharging = false;
     static bool hasCachedCharging = false;
-    if (isIrRxActive() && hasCachedCharging) return cachedCharging;
+    if (isIrRxActive()) return hasCachedCharging ? cachedCharging : false;
     lockSysI2CBus();
     bool charging = M5.Power.isCharging();
     if (!isIrExtPowerActive()) {
