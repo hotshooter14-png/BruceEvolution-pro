@@ -7,16 +7,9 @@
 #include "modules/ir/custom_ir.h"
 #include "modules/ir/ir_jammer.h"
 #include "modules/ir/ir_read.h"
-#if defined(ARDUINO_M5STICK_S3)
-#include <M5Unified.h>
-#endif
+#include "modules/ir/ir_utils.h"
 void IRMenu::optionsMenu() {
-#if defined(ARDUINO_M5STICK_S3)
-    lockSysI2CBus();
-    bool prevPower = M5.Power.getExtOutput();
-    M5.Power.setExtOutput(true); // ENABLE 5V OUTPUT
-    unlockSysI2CBus();
-#endif
+    IrExtPowerGuard irPowerGuard;
     while (true) {
         returnToMenu = false;
         std::vector<Option> localOptions = {
@@ -39,11 +32,6 @@ void IRMenu::optionsMenu() {
             break;
         }
     }
-#if defined(ARDUINO_M5STICK_S3)
-    lockSysI2CBus();
-    M5.Power.setExtOutput(prevPower);
-    unlockSysI2CBus();
-#endif
 }
 
 void IRMenu::configMenu() {
