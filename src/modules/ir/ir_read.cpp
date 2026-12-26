@@ -297,7 +297,9 @@ void IrRead::setup() {
     unlockSysI2CBus();
     // RMT configures the StickS3 onboard IR RX pin directly.
     if (!sticks3IrRxBegin()) {
+        lockSysI2CBus();
         M5.Speaker.begin();
+        unlockSysI2CBus();
         displayError("StickS3 RMT IR RX init failed", true);
         returnToMenu = true;
         return;
@@ -397,7 +399,9 @@ void IrRead::setup() {
 #if defined(ARDUINO_M5STICK_S3)
     sticks3IrRxStop();
     // Restore normal speaker availability after leaving IR Read.
+    lockSysI2CBus();
     M5.Speaker.begin();
+    unlockSysI2CBus();
 #else
     irrecv.disableIRIn();
 #endif
@@ -767,7 +771,9 @@ String IrRead::loop_headless(int max_loops) {
         if (max_loops-- <= 0) {
             Serial.println("timeout");
             sticks3IrRxStop();
+            lockSysI2CBus();
             M5.Speaker.begin();
+            unlockSysI2CBus();
             return "";
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -775,7 +781,9 @@ String IrRead::loop_headless(int max_loops) {
     sticks3IrRxDone = false;
     _captured_raw_signal = sticks3IrRxTakeRaw();
     sticks3IrRxStop();
+    lockSysI2CBus();
     M5.Speaker.begin();
+    unlockSysI2CBus();
     if (_captured_raw_signal.isEmpty()) return "";
     raw = true;
 
