@@ -1,3 +1,4 @@
+#include "ir_utils.h"
 #include <IRrecv.h>
 #include <globals.h>
 
@@ -6,6 +7,7 @@ public:
     IRrecv irrecv = IRrecv(bruceConfigPins.irRx, SAFE_STACK_BUFFER_SIZE / 2, 50);
 
     IrRead(bool headless_mode = false, bool raw_mode = false);
+    ~IrRead();
 
     void setup();
     void loop();
@@ -14,6 +16,7 @@ public:
     String loop_headless(int max_loops);
 
 private:
+    IrExtPowerGuard _powerGuard;
     bool _read_signal = false;
     bool _emulate_mode = false;
     String _captured_raw_signal = "";
