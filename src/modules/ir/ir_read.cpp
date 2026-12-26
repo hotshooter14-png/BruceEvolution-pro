@@ -259,6 +259,14 @@ IrRead::IrRead(bool headless_mode, bool raw_mode) {
     raw = raw_mode;
     setup();
 }
+
+IrRead::~IrRead() {
+#if defined(ARDUINO_M5STICK_S3)
+    sticks3IrRxStop();
+    setIrRxActive(false);
+#endif
+}
+
 bool quickloop = false;
 
 static uint32_t necCommandWithInverse(uint32_t command) {
