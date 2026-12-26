@@ -12,6 +12,7 @@
 #include "core/mykeyboard.h"
 #include "core/sd_functions.h"
 #include "core/settings.h"
+#include "core/bus_HAL.h"
 #include "custom_ir.h"
 #include "ir_utils.h"
 #include <IRrecv.h>
@@ -20,6 +21,7 @@
 
 #if defined(ARDUINO_M5STICK_S3)
 #include <M5Unified.h>
+#include <driver/gpio.h>
 #include <driver/rmt_rx.h>
 
 // StickS3's onboard IR receiver (GPIO42) must use the ESP32-S3 RMT RX
@@ -30,6 +32,7 @@ static volatile bool sticks3IrRxDone = false;
 static volatile size_t sticks3IrRxSymbolCount = 0;
 static bool sticks3IrRxEnabled = false;
 static bool sticks3IrRxReady = false;
+static bool sticks3IrRxSettled = false;
 
 static bool sticks3IrRxCallback(
     rmt_channel_handle_t,
@@ -81,6 +84,15 @@ static bool sticks3IrRxBegin() {
         sticks3IrRxEnabled = true;
     }
 
+    // The onboard receiver is active-low. Apply the pull-up after RMT has
+    // configured GPIO42, then allow the receiver and 5V rail to settle once.
+    pinMode(42, INPUT_PULLUP);
+    gpio_set_pull_mode(GPIO_NUM_42, GPIO_PULLUP_ONLY);
+    if (!sticks3IrRxSettled) {
+        vTaskDelay(pdMS_TO_TICKS(350));
+        sticks3IrRxSettled = true;
+    }
+
     sticks3IrRxDone = false;
     sticks3IrRxSymbolCount = 0;
     rmt_receive_config_t receiveConfig = {};
@@ -98,10 +110,12 @@ static bool sticks3IrRxBegin() {
         return false;
     }
     sticks3IrRxReady = true;
+    setIrRxActive(true);
     return true;
 }
 
 static void sticks3IrRxStop() {
+    setIrRxActive(false);
     sticks3IrRxReady = false;
     sticks3IrRxDone = false;
     if (sticks3IrRxEnabled && sticks3IrRxChannel != nullptr) {
@@ -269,8 +283,10 @@ static String getParsedProtocolName(const decode_results &r) {
 
 void IrRead::setup() {
 #if defined(ARDUINO_M5STICK_S3)
-    // M5Stack explicitly requires the speaker amplifier to be off for IR RX.
+    // The StickS3 speaker codec and IR receiver share the system I2C path.
+    lockSysI2CBus();
     M5.Speaker.end();
+    unlockSysI2CBus();
     // RMT configures the StickS3 onboard IR RX pin directly.
     if (!sticks3IrRxBegin()) {
         M5.Speaker.begin();
@@ -743,6 +759,7 @@ String IrRead::loop_headless(int max_loops) {
         if (max_loops-- <= 0) {
             Serial.println("timeout");
             sticks3IrRxStop();
+            M5.Speaker.begin();
             return "";
         }
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -750,6 +767,7 @@ String IrRead::loop_headless(int max_loops) {
     sticks3IrRxDone = false;
     _captured_raw_signal = sticks3IrRxTakeRaw();
     sticks3IrRxStop();
+    M5.Speaker.begin();
     if (_captured_raw_signal.isEmpty()) return "";
     raw = true;
 
