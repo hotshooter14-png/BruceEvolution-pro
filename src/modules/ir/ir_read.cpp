@@ -14,6 +14,7 @@
 #include "core/settings.h"
 #include "custom_ir.h"
 #include "ir_utils.h"
+#include "ircito/ir_pipeline.h"
 #include <IRrecv.h>
 #include <IRutils.h>
 #include <globals.h>
@@ -151,61 +152,37 @@ static bool sticks3IrRxTryDecode(decode_results *out) {
     memset(out, 0, sizeof(*out));
     out->decode_type = decode_type_t::UNKNOWN;
 
-    const size_t count = sticks3IrRxSymbolCount;
-    // One header symbol followed by 32 mark/space data symbols.
-    if (count < 33) return false;
+    // IRcito v1.5 pipeline: normalize physical RMT levels, merge safe
+    // glitches, then accept only unambiguous Sony SIRC12 or NEC frames.
+    // The original RMT buffer remains untouched for RAW fallback/replay.
+    ir::Run runs[256] = {};
+    size_t runCount = 0;
+    if (!ir::normalize(sticks3IrRxSymbols, sticks3IrRxSymbolCount,
+                       runs, sizeof(runs) / sizeof(runs[0]), runCount)) return false;
+    ir::Merge mergeLog[32] = {};
+    ir::deglitch(runs, runCount, mergeLog, sizeof(mergeLog) / sizeof(mergeLog[0]));
+    const ir::DecodeResult decoded = ir::decode(runs, runCount);
+    if (!decoded.valid) return false;
 
-    const uint16_t headerMark = sticks3IrRxSymbols[0].duration0;
-    const uint16_t headerSpace = sticks3IrRxSymbols[0].duration1;
-    if (!sticks3IrRxInRange(headerMark, 8000, 10000) ||
-        !sticks3IrRxInRange(headerSpace, 4000, 5000)) return false;
-
-    uint32_t received = 0;
-    for (uint8_t bit = 0; bit < 32; ++bit) {
-        const rmt_symbol_word_t &symbol = sticks3IrRxSymbols[bit + 1];
-        if (!sticks3IrRxInRange(symbol.duration0, 350, 750)) return false;
-
-        const uint16_t space = symbol.duration1;
-        if (sticks3IrRxInRange(space, 350, 750)) {
-            // bit 0
-        } else if (sticks3IrRxInRange(space, 1300, 2100)) {
-            received |= (static_cast<uint32_t>(1) << bit);
-        } else {
-            return false;
-        }
+    if (decoded.protocol == ir::Protocol::SonySIRC12) {
+        out->decode_type = decode_type_t::SONY;
+        out->address = decoded.address;
+        out->command = decoded.command;
+        out->bits = 12;
+        out->value = (static_cast<uint64_t>(decoded.address) << 7) | decoded.command;
+        out->repeat = false;
+        return true;
     }
-
-    const uint8_t addressLow = received & 0xFF;
-    const uint8_t addressHighOrInverse = (received >> 8) & 0xFF;
-    const uint8_t command = (received >> 16) & 0xFF;
-    const uint8_t commandInverse = (received >> 24) & 0xFF;
-
-    // NEC and NEC-extended both retain the command/inverse pair. Standard
-    // NEC uses an address/inverse pair; extended NEC uses a 16-bit address.
-    if (static_cast<uint8_t>(~command) != commandInverse) return false;
-
-    uint32_t address = 0;
-    if (static_cast<uint8_t>(~addressLow) == addressHighOrInverse) {
-        address = addressLow;
-    } else {
-        address = (static_cast<uint16_t>(addressHighOrInverse) << 8) | addressLow;
+    if (decoded.protocol == ir::Protocol::NEC) {
+        out->decode_type = decode_type_t::NEC;
+        out->address = decoded.address;
+        out->command = decoded.command;
+        out->bits = 32;
+        out->value = 0;
+        out->repeat = false;
+        return true;
     }
-
-    // Match IRremoteESP8266's decodeNEC() representation: matchGeneric()
-    // accumulates each transmitted LSB-first byte in bit-reversed form.
-    const uint32_t value =
-        (static_cast<uint32_t>(sticks3IrRxReverse8(addressLow)) << 24) |
-        (static_cast<uint32_t>(sticks3IrRxReverse8(addressHighOrInverse)) << 16) |
-        (static_cast<uint32_t>(sticks3IrRxReverse8(command)) << 8) |
-        sticks3IrRxReverse8(commandInverse);
-
-    out->decode_type = decode_type_t::NEC;
-    out->address = address;
-    out->command = command; // Keep the un-inverted 8-bit command for sender.
-    out->bits = 32;
-    out->value = value;
-    out->repeat = false;
-    return true;
+    return false;
 }
 #endif
 
